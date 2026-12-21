@@ -3,16 +3,21 @@
 import hmac
 import json
 import os
+import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID, uuid4
 
 import pytest
+import vercel.queue.sync as queue
 from fastapi.testclient import TestClient
 
 from app import app
+from tomato import dispatch
 from tomato.core import db, one, token
 from tomato.dispatch import process
+from tomato.worker import match
 
 pytestmark = pytest.mark.skipif(
     os.getenv("ALLOW_DB_TESTS") != "1", reason="use an isolated migrated test database"
@@ -91,6 +96,177 @@ def offers(api, r):
 
 def take(api, r, f):
     return api.post(f"/api/riders/{r['id']}/offers/{f['offer_id']}/accept", headers=headers(r))
+
+
+@pytest.fixture
+def broker(monkeypatch):
+    """Capture the broker boundary only. The worker, HTTP API and database are real."""
+    messages = []
+
+    def send(topic, payload, *, delay):
+        assert topic == dispatch.TOPIC
+        messages.append((payload, delay))
+
+    monkeypatch.setattr(queue, "send", send)
+    monkeypatch.setattr(dispatch, "HOSTED", True)
+    return messages
+
+
+def test_lost_publish_ack_rolls_back_ready(api, broker, monkeypatch):
+    u, s, (r,), _ = setup(api, n=1)
+    ping(api, r)
+    o = create(api, u, s).json()
+    assert api.post("/api/payments/webhook", **sign(o)).status_code == 200
+    assert status(api, s, o, "ACCEPTED").status_code == 200
+    send = queue.send
+
+    def lose_ack(*args, **kwargs):
+        send(*args, **kwargs)
+        raise TimeoutError("Broker accepted message but did not confirm")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(queue, "send", lose_ack)
+        assert status(api, s, o, "READY").status_code == 503
+    orphan, delay = broker.pop()
+    assert delay is None
+    match(orphan)
+    with db() as c:
+        assert one(c, "SELECT status FROM orders WHERE id=%s", o["id"])["status"] == "ACCEPTED"
+        assert not one(c, "SELECT 1 FROM dispatch_jobs WHERE order_id=%s", o["id"])
+        assert not one(c, "SELECT 1 FROM events WHERE order_id=%s AND event='READY'", o["id"])
+    assert status(api, s, o, "READY").status_code == 200
+    match(broker.pop()[0])
+    assert len(offers(api, r)) == 1
+
+
+def test_worker_process_death_releases_reservation(api, broker):
+    u, s, (r,), _ = setup(api, capacity=1, n=1)
+    ping(api, r)
+    o = ready(api, u, s)
+    message, _ = broker.pop()
+    # Exit only the disposable worker, after the offer, event and deadline writes,
+    # before commit. No Python exception handling or pool cleanup runs in the child.
+    child = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import os, sys
+from uuid import UUID
+from tomato import dispatch
+
+def crash(oid, due, delay):
+    os._exit(73 if delay == 30 else 74)
+
+dispatch.publish = crash
+dispatch.process(UUID(sys.argv[1]))
+""",
+            o["id"],
+        ],
+        timeout=20,
+    )
+    assert child.returncode == 73
+    with db() as c:
+        assert one(c, "SELECT 1 FROM dispatch_jobs WHERE order_id=%s AND due<=now() FOR UPDATE", o["id"])
+        assert not one(c, "SELECT 1 FROM offers WHERE order_id=%s", o["id"])
+        assert not one(c, "SELECT 1 FROM events WHERE order_id=%s AND event='OFFER_SENT'", o["id"])
+    race(lambda _: match(message))
+    assert len(offers(api, r)) == len(broker) == 1
+    with db() as c:
+        sent = one(c, "SELECT count(*) n FROM events WHERE order_id=%s AND event='OFFER_SENT'", o["id"])
+        assert sent["n"] == 1
+
+
+def test_deadline_retry_and_lost_expiry_recovery(api, broker):
+    u, s, (a, b), _ = setup(api, capacity=1)
+    ping(api, a)
+    ping(api, b, near | {"lng": 77.595})
+    o = ready(api, u, s)
+    initial, _ = broker.pop()
+    match(initial)
+    f = offers(api, a)[0]
+    expiry, delay = broker.pop()
+    assert delay == 30
+    with db() as c:
+        assert one(
+            c,
+            """SELECT 1 FROM dispatch_jobs JOIN offers USING(order_id)
+                         WHERE order_id=%s AND due=expires_at AND due=%s""",
+            o["id"],
+            expiry["due"],
+        )
+    # Only an early delivery of the current deadline can ask for a retry.
+    match(initial)
+    match({"order_id": o["id"]})
+    with pytest.raises(queue.RetryAfter) as retry:
+        match(expiry)
+    assert 1 <= retry.value.timeout_seconds <= 30
+    ping(api, b)
+    assert not broker and offers(api, a) == [f]
+    # Lose the retry entirely. Even a rider whose only slot is still reserved
+    # can signal the overdue job on the next valid fix.
+    with db() as c:
+        c.execute(
+            "UPDATE offers SET expires_at=now()-interval '6 seconds' WHERE id=%s", (f["offer_id"],)
+        )
+        c.execute(
+            "UPDATE dispatch_jobs SET due=now()-interval '6 seconds' WHERE order_id=%s", (o["id"],)
+        )
+    assert take(api, a, f).status_code == 409
+    ping(api, a)
+    recovery, delay = broker.pop()
+    assert delay is None and recovery["order_id"] == o["id"]
+    assert not offers(api, b)  # The GPS handler only published a wakeup.
+    race(lambda i: match(recovery if i % 2 else expiry))
+    assert len(broker) == 1
+    assert take(api, a, f).status_code == 409
+    assert take(api, b, offers(api, b)[0]).status_code == 200
+    match(broker.pop()[0])
+    assert not broker
+
+
+def test_repair_skips_claimed_jobs_and_other_fleets(api, broker):
+    u, s, (r,), _ = setup(api, capacity=1, n=1)
+    other, shop, _, _ = setup(api)
+    locked, lost, foreign = [UUID(ready(api, *pair)["id"]) for pair in [(u, s), (u, s), (other, shop)]]
+    broker.clear()
+    with db() as c:
+        c.execute(
+            "UPDATE dispatch_jobs SET due=now()-interval '6 seconds' WHERE order_id=ANY(%s)",
+            ([locked, lost, foreign],),
+        )
+    with db() as owner:
+        fleet = one(owner, "SELECT fleet FROM dispatch_jobs WHERE order_id=%s FOR UPDATE", locked)[
+            "fleet"
+        ]
+        with db() as repair:
+            repair.execute("SET LOCAL lock_timeout='1s'")
+            dispatch.wake_waiters(repair, fleet)
+    assert [m["order_id"] for m, _ in broker] == [str(lost)]
+    ping(api, r)
+    assert [m["order_id"] for m, _ in broker] == [str(lost), str(locked)]
+    race(lambda i: match(broker[i][0]), 2)
+    assert len(offers(api, r)) == 1
+
+
+def test_parked_job_ignores_duplicates_until_fresh_gps(api, broker):
+    u, s, (r,), _ = setup(api, capacity=1, n=1)
+    o = ready(api, u, s)
+    initial, _ = broker.pop()
+    with db() as c:
+        c.execute("UPDATE dispatch_jobs SET misses=12 WHERE order_id=%s", (o["id"],))
+    match(initial)
+    with db() as c:
+        assert one(
+            c, "SELECT 1 FROM dispatch_jobs WHERE order_id=%s AND waiting AND NOT isfinite(due)", o["id"]
+        )
+    match(initial)
+    assert not ping(api, r, near | {"captured_at": "2020-01-01T00:00:00Z"})["updated"]
+    assert not broker
+    race(lambda _: ping(api, r), 12)
+    assert len(broker) == 1
+    match(broker.pop()[0])
+    assert offers(api, r)[0]["order_id"] == o["id"]
 
 
 def test_checkout_and_payment_races(api):

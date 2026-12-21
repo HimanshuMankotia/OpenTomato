@@ -1,6 +1,24 @@
 # Test evidence
 
-Measurements taken December 21, 2026. These are engineering checks, not results from the organizer's hidden simulator.
+The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
+
+## December 22, 2026 · Dispatch recovery
+
+The [PostgreSQL regression suite](../tests/test_delivery.py) and other pytest checks passed locally on PostgreSQL 19, with 19 tests in 7.09 seconds. The previous [GitHub run for `1c63353`](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/50776384868) passed 14 tests. The local OpenAPI document matched the deployed `1c63353` document exactly across all 15 operations and 15 component schemas.
+
+| Injected fault or race | Observed result |
+| --- | --- |
+| Broker receives READY but the acknowledgement is lost | The caller received 503. The order stayed ACCEPTED with no job or READY event. A retry produced one offer. |
+| Worker process exits after reserving a slot and writing the event, before commit | PostgreSQL rolled back both writes. The job remained due. Twenty-four concurrent deliveries produced one offer, one event and one expiry wakeup. |
+| Early expiry callback, then loss of its retry | The consumer requested redelivery. A valid GPS fix from the rider whose only slot had expired recovered the overdue job. Racing the old and recovered messages yielded one replacement offer. The old rider received 409. |
+| A worker holds one job lock while another fleet also has overdue work | Repair skipped the locked job and the other fleet. Two recovered jobs competed for one rider slot. Only one received an offer. |
+| A duplicate callback for a parked search, then an old GPS fix and 12 concurrent fresh requests | The search stayed parked until fresh GPS. Exactly one wakeup was published. |
+
+These tests capture queue sends locally and use real database transactions. The expiry test changes timestamps only in the isolated test database. No production workers were interrupted.
+
+The separate [300-order simulation](../scripts/simulate.py) used a fresh local PostgreSQL 19 database, four worker threads and 100 simulated riders. Intake spanned 119.604 seconds by database timestamps. The last READY response arrived at 119.68 seconds. SQL confirmed 200 assignments for 200 distinct orders, 100 outstanding jobs and at most two active slots per rider. There were 2,436 GPS writes, a 62 ms GPS p95, a 1,079 ms READY-to-accept p95 and no transport retries. This measures local contention. The hosted timings below come from the earlier deployment.
+
+Gitleaks again flagged only the historical radius setting described below. The pinned runtime dependency audit and both npm audits reported no known vulnerabilities.
 
 ## Full dispatch cohort
 

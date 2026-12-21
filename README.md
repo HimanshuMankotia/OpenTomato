@@ -68,6 +68,8 @@ For Vercel, connect the repository using the FastAPI preset and a pooled Neon co
 
 For pytest, use a dedicated database with no active workers and set `ALLOW_DB_TESTS=1` and `ENABLE_EVAL=true`. Run `uv run python -m scripts.migrate` and `uv run pytest -q`. [CI](.github/workflows/test.yml) provisions a fresh PostgreSQL service.
 
+The [dispatch tests](tests/test_delivery.py) simulate a lost queue acknowledgement, terminate a disposable worker before it commits, and race duplicate callbacks. They deliberately change deadlines in the isolated database. Only the queue transport is replaced for these tests. See [recovery behavior](ARCHITECTURE.md#reliability-and-policy).
+
 For the HTTP tests, use a running server with its worker and matching webhook secret. Pass a test center explicitly. These commands create isolated synthetic orders and never read device GPS.
 
 ```sh
@@ -92,7 +94,7 @@ npm test -- http://127.0.0.1:8000 12.971 77.594
 | Area | Status |
 | --- | --- |
 | M1–M2 | JWT roles, ownership, validation, uniform errors, legal transitions, cancellation and idempotent creation implemented |
-| M3–M4 | Spatial GPS index, 60-second freshness, async worker, 30-second offers and database slot constraints implemented |
+| M3–M4 | Spatial GPS index, 60-second freshness, async worker, 30-second offers, database slot constraints and recovery of overdue jobs on GPS or slot release implemented |
 | M5 | Live SSE, reconnect, last-known location and dynamic distance/speed ETA implemented. No road routing or traffic feed |
 | M6 | Signed mock payment, timestamp check, amount matching and replay protection implemented |
 | M7 | Local intent model and authorized tool calls live. Optional Vercel AI Gateway integration requires account activation |
@@ -114,6 +116,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 21, 2026 | Built-in image generation created the rider and workspace illustrations. | [Assets and prompts](docs/ARTWORK.md) |
 | Dec 21, 2026 | Codex ran local and hosted checks, investigated a network disconnect, added bounded retries and verified a separate rider browser. | [Test record](docs/TEST_RESULTS.md) |
 | Dec 21, 2026 | Support tried Vercel AI Gateway. The team received HTTP 403 because billing verification is required. The deployed path uses an in-process intent classifier. | [Implementation](tomato/support.py) and [intent tests](tests/test_support.py) |
+| Dec 22, 2026 | Codex traced early and missing callbacks, added deadline checks and recovery on rider activity, and tested process death and concurrent retries with isolated PostgreSQL. | [Dispatch worker](tomato/dispatch.py), [fault tests](tests/test_delivery.py) and [measurements](docs/TEST_RESULTS.md) |
 
 `AI_MODEL=local` uses a small English multinomial Naive Bayes model. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. No model can supply order IDs or write statuses. The response is rendered from authenticated data. Unconfirmed delay causes return UNKNOWN. To opt into a gateway model, configure a tool-capable model ID and an authorized gateway account. Only the question and tool definitions leave the app in that mode. Avoid personal details in questions.
 

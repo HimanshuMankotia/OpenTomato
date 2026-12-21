@@ -37,7 +37,7 @@ sequenceDiagram
     participant R as Rider
     K->>API: Mark paid ACCEPTED order READY
     API->>DB: Lock order, insert dispatch job
-    API->>Q: Publish order ID
+    API->>Q: Publish order ID and database deadline
     Q-->>API: Message accepted
     API->>DB: Save READY and event, commit
     API-->>K: READY response
@@ -45,7 +45,7 @@ sequenceDiagram
     W->>DB: Lock order, check due job, rank nearby riders
     alt Free slot
         W->>DB: Lock rider, reserve slot, record offer
-        W->>Q: Schedule deadline check
+        W->>Q: Schedule check tagged with offer expiry
         W->>DB: Commit reservation
         R->>API: Poll active offers
         alt Acceptance before deadline
@@ -54,7 +54,11 @@ sequenceDiagram
             API-->>R: Assignment confirmed
             Q->>W: Deadline callback finds no job
         else Deadline passed
-            Q->>W: Deadline callback
+            opt Early delivery for this expiry
+                Q->>W: Deadline callback
+                W-->>Q: Retry after remaining database time
+            end
+            Q->>W: Due callback or recovered wakeup
             W->>DB: Expire, release slot, search next candidate
             R->>API: Late acceptance
             API-->>R: 409 OFFER_EXPIRED
@@ -110,8 +114,9 @@ The [SQL migration](migrations/001_dispatch.sql) is authoritative. Amounts use d
 
 - **Payment.** Verify timestamp and HMAC over the exact bytes before parsing. The locked order, event insert and payment state commit together. Altered payloads and old signatures return 401. Duplicate event IDs, amounts that differ and second successful payments return 409. A valid first payment after cancellation enters review. No refund provider is connected.
 - **Order state.** PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED. Only the owning restaurant can accept a paid order and mark it ready. Only the assigned rider can pick up or deliver. Customer cancellation is allowed at PLACED, restaurant cancellation at ACCEPTED and admin cancellation through READY. Cancellation closes reservations. The brief leaves cancellation policy open.
-- **Queue.** READY creates a PostgreSQL job in the order transaction. On Vercel the producer waits for publication to [Vercel Queues](https://vercel.com/kb/guide/python-and-vercel-queues) before committing. No matching runs on the API request. A consumer arriving early blocks on the order lock. Failed publication rolls the transaction back. A stray or duplicated message sees no due work. This trades extra send latency for avoiding a commit followed by a lost wakeup. Local consumers use [SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html) on due jobs. A process death releases locks and rolls back incomplete work.
-- **Retries.** One delayed wakeup covers a 30-second offer. Empty searches back off from one to 30 seconds. Repeated misses park the job after 13 empty searches. Fresh rider pings with space and completed or cancelled jobs wake waiting work. An exhausted hosted retry policy or a deployment change may require an operator to run the PostgreSQL consumer against outstanding jobs.
+- **Queue.** READY creates a PostgreSQL job in the order transaction. On Vercel the producer waits for publication to [Vercel Queues](https://vercel.com/kb/guide/python-and-vercel-queues) before committing. This adds send latency to the request. Only a consumer matches riders. It locks the order, then checks the current job. If publication fails or its acknowledgement is lost, the transaction rolls back. A stray message for a rolled-back order finds no job. A disconnected worker also rolls back its offer, event and deadline together. Local consumers use [SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html) on due jobs.
+- **Early and duplicate deliveries.** Messages carry the order ID and the database deadline. A pending job uses the exact expiry of its 30-second offer. If the current callback arrives early, the worker requests redelivery after the remaining database time rounded up to whole seconds. An older callback cannot move a future deadline or start another retry chain. Any delivery can process work that is already due, so a backlog can still drain. An accepted or cancelled order has no job.
+- **Lost deliveries.** Fresh GPS from a rider with an available slot or expired reservation wakes up to two jobs in that fleet. Releasing a slot wakes one. Jobs overdue by at least five seconds take priority, skipping locked rows. The transaction updates the deadline and publishes a replacement wakeup. Only a worker can expire the old reservation. Searches with no candidates back off from one to 30 seconds and park after 13 misses until capacity signals arrive. If the broker loses a delivery and there are no further signals, an operator can run the PostgreSQL consumer to drain due work.
 - **Capacity and surge.** Local demand counts due or waiting orders inside the normal radius. If demand exceeds both one and the free local slots, the allowed search expands from 3 to 6 km by default. Matching still takes the nearest eligible unlocked rider. At capacity two, a second order must share the pickup and satisfy the detour cap. The shorter of the two drop sequences adds at most five estimated minutes to the longer direct trip, including one handoff. The order view reports stop position. The sequence is guidance, not enforced navigation.
 - **Tracking.** A bearer-authenticated fetch consumes SSE. The server polls a compact per-order snapshot every 800 ms and releases its database connection between polls. It sends changed snapshots, 12-second heartbeats and rotates streams after 50 seconds. Reconnects receive the full timeline and latest fix. Status history survives reconnects, intermediate GPS pings may be coalesced. For large fanout, replace polling with a shared event relay. A session-pooled LISTEN socket per viewer would exhaust connections.
 - **ETA.** Add the remaining legs, including pickup before collection and any earlier drop, then apply a 1.25 path factor. Divide by a rolling speed estimate, initialized at 22 km/h with a 2 m/s floor. Add 60 seconds per remaining handoff. These are configurable or explicit heuristics, not measured road traffic. The estimate is null without fresh assigned GPS and zero on delivery.

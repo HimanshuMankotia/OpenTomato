@@ -8,32 +8,40 @@ from .geo import batch_plan
 TOPIC = "opentomato-dispatch"
 
 
-def publish(oid, delay=0):
+def publish(oid, due, delay=0):
     # The order is already locked. An early consumer waits for the enqueue transaction.
     # Failure to publish aborts that transaction so a READY state can't lose its wakeup.
     if HOSTED:
         from vercel.queue.sync import send
 
-        send(TOPIC, {"order_id": str(oid)}, delay=delay or None)
+        send(TOPIC, {"order_id": str(oid), "due": due.isoformat()}, delay=delay or None)
 
 
 def enqueue(c, o):
-    c.execute("INSERT INTO dispatch_jobs(order_id,fleet) VALUES(%s,%s)", (o["id"], o["fleet"]))
-    publish(o["id"])
+    job = one(
+        c,
+        "INSERT INTO dispatch_jobs(order_id,fleet) VALUES(%s,%s) RETURNING due",
+        o["id"],
+        o["fleet"],
+    )
+    publish(o["id"], job["due"])
 
 
 def wake_waiters(c, fleet, count=2):
-    # A new/returning rider or a released slot can wake parked jobs immediately.
+    # Repair lost callbacks first. A grace period leaves normal deliveries alone.
+    # Only searches without a pending offer can move ahead of their deadline.
     rows = c.execute(
         """WITH next AS (SELECT order_id FROM dispatch_jobs
-        WHERE fleet=%s AND waiting AND due>now()+interval '1 second'
-        ORDER BY created_at LIMIT %s FOR UPDATE SKIP LOCKED)
-        UPDATE dispatch_jobs j SET due=now(), misses=0 FROM next
-        WHERE j.order_id=next.order_id RETURNING j.order_id""",
+        WHERE fleet=%s AND (due<=statement_timestamp()-interval '5 seconds'
+          OR (waiting AND due>statement_timestamp()+interval '1 second'))
+        ORDER BY CASE WHEN due<=statement_timestamp() THEN due END, created_at
+        LIMIT %s FOR UPDATE SKIP LOCKED)
+        UPDATE dispatch_jobs j SET due=clock_timestamp(), misses=0 FROM next
+        WHERE j.order_id=next.order_id RETURNING j.order_id,j.due""",
         (fleet, count),
     ).fetchall()
     for row in rows:
-        publish(row["order_id"])
+        publish(row["order_id"], row["due"])
 
 
 def release(c, o):
@@ -153,16 +161,22 @@ def choose(c, o):
         if r["capacity"] == 2 and active and not batch_plan(active[0], o):
             continue
         partner = active[0]["id"] if r["capacity"] == 2 and active else None
-        c.execute(
+        offer = one(
+            c,
             """INSERT INTO offers(order_id,rider_id,slot,distance_m,surge,batch_with)
-            VALUES(%s,%s,%s,%s,%s,%s)""",
-            (o["id"], uid, slot["slot"], round(r["metres"]), surge, partner),
+            VALUES(%s,%s,%s,%s,%s,%s) RETURNING expires_at""",
+            o["id"],
+            uid,
+            slot["slot"],
+            round(r["metres"]),
+            surge,
+            partner,
         )
-        return True, surge
-    return False, surge
+        return offer["expires_at"], surge
+    return None, surge
 
 
-def process(oid=None):
+def process(oid=None, *, expected_due=None):
     with db() as c:
         if oid:
             o = one(c, "SELECT * FROM orders WHERE id=%s FOR UPDATE", oid)
@@ -176,10 +190,24 @@ def process(oid=None):
             return False
         oid = o["id"]
         job = one(
-            c, "SELECT * FROM dispatch_jobs WHERE order_id=%s AND due<=clock_timestamp() FOR UPDATE", oid
+            c,
+            """SELECT misses, due=%s::timestamptz AS current_callback,
+                      ceil(extract(epoch FROM due-clock_timestamp()))::int AS seconds_left
+            FROM dispatch_jobs WHERE order_id=%s AND isfinite(due)
+            FOR UPDATE""",
+            expected_due,
+            oid,
         )
         if not job or o["status"] != "READY" or o["rider_id"]:
             return False
+        if job["seconds_left"] > 0:
+            if job["current_callback"]:
+                # Only the callback for this exact deadline can request redelivery.
+                from vercel.queue.sync import RetryAfter
+
+                raise RetryAfter(job["seconds_left"])
+            return False
+        # Any delivery can safely drain overdue work, even during a queue backlog.
         expired = one(
             c,
             """UPDATE offers SET state='EXPIRED' WHERE order_id=%s AND state='PENDING'
@@ -188,21 +216,30 @@ def process(oid=None):
         )
         if expired:
             event(c, oid, "OFFER_EXPIRED")
-        found, surge = choose(c, o)
+        expires_at, surge = choose(c, o)
+        found = expires_at is not None
         if found:
             event(c, oid, "OFFER_SENT")
             delay = 30
         else:
             delay = min(2 ** min(5, job["misses"]), 30)
         parked = not found and job["misses"] >= 12
-        c.execute(
+        schedule = one(
+            c,
             """UPDATE dispatch_jobs SET waiting=%s,misses=%s,surge=%s,
-            due=CASE WHEN %s THEN 'infinity'::timestamptz ELSE clock_timestamp()+make_interval(secs=>%s) END
-            WHERE order_id=%s""",
-            (not found, 0 if found else job["misses"] + 1, surge, parked, delay, oid),
+            due=CASE WHEN %s THEN 'infinity'::timestamptz
+                     ELSE coalesce(%s::timestamptz,clock_timestamp()+make_interval(secs=>%s)) END
+            WHERE order_id=%s RETURNING CASE WHEN isfinite(due) THEN due END AS due""",
+            not found,
+            0 if found else job["misses"] + 1,
+            surge,
+            parked,
+            expires_at,
+            delay,
+            oid,
         )
         if not parked:
-            publish(oid, delay)
+            publish(oid, schedule["due"], delay)
         return True
 
 

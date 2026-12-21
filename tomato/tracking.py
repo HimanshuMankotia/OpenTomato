@@ -22,7 +22,8 @@ def ping(c, u, p):
         WHERE excluded.captured>l.captured RETURNING seen,
           EXISTS (SELECT FROM slots s WHERE s.rider_id=l.rider_id
             AND NOT EXISTS (SELECT FROM offers f WHERE f.rider_id=s.rider_id AND f.slot=s.slot
-              AND f.state IN ('PENDING','ACCEPTED'))) AS has_space""",
+              AND (f.state='ACCEPTED' OR
+                (f.state='PENDING' AND f.expires_at>clock_timestamp())))) AS has_space""",
         u.id,
         p.lat,
         p.lng,
@@ -31,6 +32,7 @@ def ping(c, u, p):
         SPEED,
     )
     if row and row["has_space"]:
+        # Expired reservations can trigger repair. Only the worker can actually reuse a slot.
         wake_waiters(c, u.fleet)
     return {"updated": bool(row), "last_seen": row["seen"] if row else None}
 
