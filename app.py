@@ -1,0 +1,306 @@
+"""Single FastAPI entrypoint. Consumers are discovered separately from pyproject.toml."""
+
+import asyncio
+import json
+import logging
+import time
+from uuid import UUID, uuid4
+
+from fastapi import Depends, FastAPI, Header, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
+
+from tomato import dispatch, orders, support, tracking
+from tomato.core import EVAL, HOSTED, Error, auth, client_ip, db, limit, one, require
+from tomato.models import Actors, Ask, Create, Failure, OrderView, Payment, Ping, Update
+
+app = FastAPI(
+    title="OpenTomato",
+    version="1.0.0",
+    description="""Queue-driven delivery. Start with /api/eval/actors.
+Use Authorize to switch bearer tokens. Amounts are decimal currency units. Each test cohort is isolated.
+Sign the original webhook bytes with HMAC-SHA256 over timestamp + '.' + body. See README for an executable walkthrough.""",
+    responses={n: {"model": Failure} for n in [401, 403, 404, 409, 422, 429, 503]},
+)
+log = logging.getLogger("tomato")
+
+
+def failure(req, status, code, message):
+    return JSONResponse(
+        {"error": {"code": code, "message": message, "request_id": req.state.rid}}, status_code=status
+    )
+
+
+@app.middleware("http")
+async def trace(req: Request, call_next):
+    req.state.rid = uuid4().hex
+    try:
+        if int(req.headers.get("content-length", "0")) > 131072:
+            return failure(req, 413, "TOO_LARGE", "Body exceeds 128 KiB.")
+        res = await call_next(req)
+    except Exception as exc:
+        log.error("Request %s failed: %s", req.state.rid, type(exc).__name__)
+        res = failure(req, 503, "UNAVAILABLE", "Service unavailable. Retry with the same key.")
+    res.headers["X-Request-ID"] = req.state.rid
+    if req.url.path.startswith("/api/"):
+        res.headers["Cache-Control"] = "private, no-store, no-transform"
+    return res
+
+
+@app.exception_handler(Error)
+async def domain_error(req, exc):
+    return failure(req, exc.status, exc.code, exc.message)
+
+
+@app.exception_handler(HTTPException)
+async def http_error(req, exc):
+    return failure(req, exc.status_code, "HTTP_ERROR", str(exc.detail))
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(req, exc):
+    issue = exc.errors()[0]
+    return failure(req, 422, "INVALID_INPUT", ".".join(map(str, issue["loc"])) + " — " + issue["msg"])
+
+
+@app.get("/api/health", tags=["Operations"])
+def health():
+    with db() as c:
+        return {"ok": bool(one(c, "SELECT version FROM tomato_schema LIMIT 1")), "evaluation": EVAL}
+
+
+@app.post("/api/eval/actors", tags=["Evaluation"])
+def create_actors(body: Actors, req: Request):
+    """Provision an isolated fleet. Riders become available on their first GPS ping."""
+    require(EVAL, 404, "DISABLED", "Evaluation is disabled.")
+    with db() as c:
+        limit(c, "eval:" + client_ip(req), 60)
+        return orders.actors(c, body)
+
+
+@app.post(
+    "/api/orders",
+    tags=["Orders"],
+    response_model=OrderView,
+    status_code=201,
+    responses={200: {"model": OrderView}},
+)
+def create(
+    body: Create,
+    response: Response,
+    key: str = Header(alias="Idempotency-Key", min_length=1, max_length=160),
+    u=Depends(auth),
+):
+    require(key.strip(), 422, "INVALID_KEY", "A non-blank idempotency key is required.")
+    with db() as c:
+        limit(c, "order:" + str(u.id), 500)
+        oid, new = orders.create(c, u, body, key)
+        if not new:
+            response.status_code = 200
+        return tracking.snapshot(c, u, oid)[0]
+
+
+@app.post("/api/orders/{id}/status", tags=["Orders"], response_model=OrderView)
+def change(id: UUID, body: Update, u=Depends(auth)):
+    with db() as c:
+        orders.transition(c, u, id, body.status)
+        return tracking.snapshot(c, u, id)[0]
+
+
+@app.get("/api/orders/{id}", tags=["Orders"], response_model=OrderView)
+def get(id: UUID, u=Depends(auth)):
+    with db() as c:
+        return tracking.snapshot(c, u, id)[0]
+
+
+@app.get("/api/orders", tags=["Orders"])
+def listing(u=Depends(auth)):
+    """Last 100 orders visible to the calling actor."""
+    with db() as c:
+        return {
+            "orders": c.execute(
+                """SELECT id,restaurant_id,rider_id,status,total,paid,created_at,updated_at
+            FROM orders WHERE %s OR customer_id=%s OR restaurant_id=%s OR rider_id=%s
+            ORDER BY created_at DESC LIMIT 100""",
+                (u.role == "admin", u.id, u.id, u.id),
+            ).fetchall()
+        }
+
+
+@app.post(
+    "/api/payments/webhook",
+    tags=["Payments"],
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {
+                    "schema": Payment.model_json_schema()
+                    | {
+                        "properties": {
+                            "id": {"type": "string"},
+                            "type": {"const": "payment.succeeded"},
+                            "data": Payment.model_json_schema()["$defs"]["PaymentData"],
+                        }
+                    }
+                }
+            },
+        }
+    },
+)
+async def payment(req: Request, signature: str = Header("", alias="X-Signature")):
+    """Use t=<unix seconds>,v1=<hex digest>. The freshness window is 300 seconds."""
+    p = orders.verify(await req.body(), signature)
+
+    def apply():
+        with db() as c:
+            return orders.pay(c, p)
+
+    return await run_in_threadpool(apply)
+
+
+@app.post("/api/payments/eval/{id}", tags=["Evaluation"])
+def checkout(id: UUID, u=Depends(auth)):
+    """User-triggered test provider. Signs an owned order and runs the same verifier and transaction."""
+    import hmac
+    import os
+
+    require(EVAL, 404, "DISABLED", "Evaluation is disabled.")
+    u.check("customer")
+    with db() as c:
+        o, _ = tracking.snapshot(c, u, id)
+        raw = json.dumps(
+            {
+                "type": "payment.succeeded",
+                "id": str(uuid4()),
+                "data": {"order_id": str(id), "amount": o["total"]},
+            }
+        ).encode()
+        t = str(int(time.time()))
+        digest = hmac.new(
+            os.environ["WEBHOOK_SECRET"].encode(), t.encode() + b"." + raw, "sha256"
+        ).hexdigest()
+        return orders.pay(c, orders.verify(raw, f"t={t},v1={digest}"))
+
+
+def rider(u, id):
+    u.check("rider")
+    require(u.id == id, 403, "FORBIDDEN", "Use your own rider ID.")
+
+
+@app.post("/api/riders/{id}/location", tags=["Riders"])
+def location(id: UUID, body: Ping, u=Depends(auth)):
+    rider(u, id)
+    with db() as c:
+        limit(c, "gps:" + str(id), 120)
+        return tracking.ping(c, u, body)
+
+
+@app.get("/api/riders/{id}/offers", tags=["Riders"])
+def offers(id: UUID, u=Depends(auth)):
+    rider(u, id)
+    with db() as c:
+        return {
+            "offers": c.execute(
+                """SELECT f.id AS offer_id,order_id,expires_at,distance_m,surge,batch_with,
+            json_build_object('lat',o.pickup_lat,'lng',o.pickup_lng) AS pickup
+            FROM offers f JOIN orders o ON o.id=f.order_id JOIN locations l ON l.rider_id=f.rider_id
+            WHERE f.rider_id=%s AND state='PENDING' AND expires_at>clock_timestamp()
+            AND l.seen>clock_timestamp()-interval '60 seconds' ORDER BY expires_at""",
+                (id,),
+            ).fetchall()
+        }
+
+
+@app.post("/api/riders/{id}/offers/{offerId}/accept", tags=["Riders"], response_model=OrderView)
+def accept(id: UUID, offerId: UUID, u=Depends(auth)):
+    rider(u, id)
+    with db() as c:
+        oid = dispatch.accept(c, id, offerId)
+        return tracking.snapshot(c, u, oid)[0]
+
+
+@app.get(
+    "/api/orders/{id}/track",
+    tags=["Tracking"],
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}}},
+)
+async def track(id: UUID, req: Request, u=Depends(auth)):
+    """Bearer-authenticated SSE. Every connection starts with a full snapshot including history."""
+    u.check("customer", "admin")
+    first = await run_in_threadpool(get, id, u)
+
+    async def stream():
+        current = first
+        previous = None
+        last_sent = start = time.monotonic()
+        while time.monotonic() - start < 50 and time.time() < u.exp:
+            payload = json.dumps(jsonable_encoder(current), separators=(",", ":"))
+            if previous != payload:
+                kind = "snapshot" if previous is None else "update"
+                yield f"event: {kind}\nid: {current['timeline'][-1]['id']}\ndata: {payload}\n\n"
+                previous = payload
+                last_sent = time.monotonic()
+            elif time.monotonic() - last_sent > 12:
+                yield ": keep-alive\n\n"
+                last_sent = time.monotonic()
+            if current["status"] in ("DELIVERED", "CANCELLED") or await req.is_disconnected():
+                return
+            await asyncio.sleep(0.8)
+            current = await run_in_threadpool(get, id, u)
+
+    return StreamingResponse(
+        stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
+    )
+
+
+@app.post("/api/support/ask", tags=["Support"])
+def ask(body: Ask, u=Depends(auth)):
+    u.check("customer", "admin")
+    with db() as c:
+        limit(c, "support:" + str(u.id), 15)
+        tracking.snapshot(c, u, body.order_id)
+    return support.answer(u, body.order_id, body.question)
+
+
+@app.get("/api/ops/delays", tags=["Operations"])
+def delays(u=Depends(auth)):
+    u.check("admin")
+    with db() as c:
+        result = []
+        for row in c.execute(
+            "SELECT id FROM orders WHERE status NOT IN ('DELIVERED','CANCELLED') ORDER BY created_at LIMIT 100"
+        ):
+            s, o = tracking.snapshot(c, u, row["id"])
+            result.append(
+                {
+                    "id": s["id"],
+                    "status": s["status"],
+                    "surge": s["surge"],
+                    "delay_reason": tracking.classify(s, o),
+                }
+            )
+        return {"orders": result}
+
+
+@app.get("/api/area", tags=["Tracking"])
+def area(req: Request):
+    """Optional coarse viewport hint. Never saved or used as a GPS fix."""
+    if HOSTED:
+        try:
+            return {
+                "lat": float(req.headers["x-vercel-ip-latitude"]),
+                "lng": float(req.headers["x-vercel-ip-longitude"]),
+            }
+        except (KeyError, ValueError):
+            pass
+    return {}
+
+
+if not HOSTED:
+    app.mount("/", StaticFiles(directory="public", html=True), name="website")

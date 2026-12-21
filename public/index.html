@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>OpenTomato · Live delivery dispatch</title>
+    <meta
+      name="description"
+      content="Dispatch a delivery from your kitchen, share live rider GPS, and track every order from payment to doorstep."
+    />
+    <meta name="theme-color" content="#fffcf5" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <link rel="icon" href="/tomato.svg" />
+    <link rel="stylesheet" href="/lib/leaflet.css" />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/lib/leaflet.js"></script>
+    <script defer src="/lib/ui.js"></script>
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <a class="brand" href="#home"
+          ><img src="/tomato.svg" alt="" />OpenTomato</a
+        >
+        <nav>
+          <a href="#home">Overview</a><a href="#orders">Orders</a
+          ><a href="#map">Live map</a><a href="#support">Support</a>
+        </nav>
+        <div class="utilities">
+          <span id="health" class="health">Connecting</span
+          ><a
+            class="git"
+            href="https://github.com/HimanshuMankotia/OpenTomato"
+            target="_blank"
+            rel="noopener"
+            ><svg
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="currentColor"
+            >
+              <path
+                d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.11.79-.25.79-.56v-2.2c-3.22.7-3.9-1.36-3.9-1.36-.53-1.35-1.29-1.7-1.29-1.7-1.05-.72.08-.71.08-.71 1.16.08 1.77 1.19 1.77 1.19 1.04 1.77 2.72 1.26 3.38.96.1-.75.4-1.26.73-1.55-2.57-.29-5.27-1.29-5.27-5.73 0-1.27.45-2.3 1.19-3.12-.12-.3-.52-1.48.11-3.08 0 0 .98-.32 3.19 1.19a11.2 11.2 0 0 1 5.8 0c2.22-1.51 3.19-1.19 3.19-1.19.63 1.6.23 2.78.11 3.08.74.82 1.19 1.85 1.19 3.12 0 4.45-2.71 5.43-5.29 5.72.42.36.79 1.07.79 2.16v3.22c0 .31.21.68.79.56A11.6 11.6 0 0 0 12 .7Z"
+              /></svg
+            >GitHub<i data-lucide="arrow-up-right"></i
+          ></a>
+        </div>
+      </div>
+    </header>
+    <main class="wrap" id="view"></main>
+    <template id="home">
+      <section class="hero">
+        <div class="intro">
+          <div class="kicker">
+            <i data-lucide="radio"></i> Real-time delivery dispatch
+          </div>
+          <h1>
+            From kitchen<br />to
+            <em
+              >doorstep.<svg
+                viewBox="0 0 330 21"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <path d="M4 16Q120 -6 269 5T310 12Q168 6 23 19Z" /></svg
+            ></em>
+          </h1>
+          <p>
+            Create an order, find the nearest available rider, and follow every
+            delivery live on the map.
+          </p>
+          <div class="actions">
+            <a class="btn primary" href="#new"
+              >New delivery<i data-lucide="arrow-right"></i></a
+            ><a class="btn" href="/docs" target="_blank" rel="noopener"
+              ><i data-lucide="code-xml"></i>API docs</a
+            >
+          </div>
+        </div>
+        <div class="heroart">
+          <img
+            src="/rider.png"
+            fetchpriority="high"
+            alt="A courier on a red scooter with a tomato delivery box."
+          />
+        </div>
+      </section>
+      <section class="roles">
+        <h2>Choose a workspace</h2>
+        <div class="cards">
+          <a class="card butter" href="#customer"
+            ><span class="art"></span><i data-lucide="arrow-up-right"></i>
+            <h3>Customer</h3>
+            <p>Place and track orders</p></a
+          >
+          <a class="card peach" href="#restaurant"
+            ><span class="art"></span><i data-lucide="arrow-up-right"></i>
+            <h3>Restaurant</h3>
+            <p>Accept orders and mark ready</p></a
+          >
+          <a class="card mint" href="#rider"
+            ><span class="art"></span><i data-lucide="arrow-up-right"></i>
+            <h3>Rider</h3>
+            <p>Go online and accept offers</p></a
+          >
+          <a class="card blue" href="#map"
+            ><span class="art"></span><i data-lucide="arrow-up-right"></i>
+            <h3>Dispatch</h3>
+            <p>Monitor live deliveries</p></a
+          >
+        </div>
+      </section>
+    </template>
+    <footer class="wrap">
+      <span><img src="/tomato.svg" alt="" /> OpenTomato</span
+      ><a href="/docs" target="_blank" rel="noopener">API reference ↗</a>
+    </footer>
+    <dialog id="dialog"></dialog>
+    <div role="status" id="toast" hidden></div>
+  </body>
+</html>

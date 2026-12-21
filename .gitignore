@@ -1,0 +1,12 @@
+.local/
+.venv/
+.env*
+!.env.example
+.vercel/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+node_modules/
+coverage.xml
+.coverage

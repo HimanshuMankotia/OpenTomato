@@ -1,0 +1,29 @@
+name: Integration tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: tomato
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:ci-only@localhost:5432/tomato
+      ENABLE_EVAL: 'true'
+      ALLOW_DB_TESTS: '1'
+      JWT_SECRET: test-key-with-no-access-to-real-infrastructure
+      WEBHOOK_SECRET: local-ci-test-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --locked
+      - run: uv run python -m scripts.migrate
+      - run: uv run pytest -q
+      - run: node --check public/app.js
