@@ -1,0 +1,55 @@
+# Test evidence
+
+Measurements taken December 21, 2026. These are engineering checks, not results from the organizer's hidden simulator.
+
+## Full dispatch cohort
+
+A Windows client paced one new order every 0.4 seconds. A single restaurant served 100 customers and 100 riders. Each rider held two slots. All orders had compatible destinations. Riders sent synthetic positions and accepted offers but did not complete deliveries during this test. The API verified signed payment events. The simulator checked the final order view and counted RIDER_ASSIGNED events per order. The deployed service used Git revision `95c790e` for the hosted load run. The test client included the transport retry patch in this repository.
+
+| Observation | Local PostgreSQL 19, four worker threads | Hosted Vercel + Neon PostgreSQL 17 |
+| --- | ---: | ---: |
+| Distinct orders | 300 | 300 |
+| Accepted assignments | 200 | 200 |
+| Still searching | 100 | 100 |
+| Maximum simultaneous load | 2 | 2 |
+| Duplicate assignments observed | 0 | 0 |
+| GPS writes reported by the client | 2,435 | 2,457 |
+| GPS request p95 | 38 ms | 981 ms |
+| READY request start to acceptance p95 | 1,041 ms | 2,356 ms |
+| Start through last READY response | 119.66 s | 120.66 s |
+
+Neon independently reported 300 distinct order IDs, 300 READY rows, 200 assignment rows for 200 distinct orders, 100 outstanding jobs, maximum active slot occupancy two and 100 second orders paired. The interval from first to last order creation was 119.59 seconds. From the first creation to last status update was 120.39 seconds. The 95th percentile between the recorded READY event and first offer insertion for orders with offers was 133.9 ms. Those timestamps measure database work and queue delay, not the complete client round trip. The last status acknowledgement exceeded 120 seconds by 0.66 seconds.
+
+The database cross-check is reproducible on a specific cohort with a bound fleet UUID. Use a private SQL client. No test tokens or personal data are included.
+
+```sql
+WITH cohort AS (SELECT * FROM orders WHERE fleet = $1),
+active AS (
+  SELECT f.* FROM offers f JOIN cohort o ON f.order_id=o.id
+  WHERE f.state IN ('PENDING','ACCEPTED')
+),
+confirmed AS (SELECT a.* FROM assignments a JOIN cohort o ON a.order_id=o.id)
+SELECT count(*) AS orders,
+       count(DISTINCT id) AS unique_orders,
+       EXTRACT(epoch FROM max(created_at)-min(created_at)) AS intake_seconds,
+       (SELECT count(*) FROM confirmed) AS assignments,
+       (SELECT count(DISTINCT order_id) FROM confirmed) AS unique_assignments,
+       (SELECT max(n) FROM (SELECT count(*) n FROM active GROUP BY rider_id) loads) AS max_load,
+       (SELECT count(*) FROM dispatch_jobs j JOIN cohort o ON j.order_id=o.id) AS queued,
+       (SELECT count(*) FROM active WHERE batch_with IS NOT NULL) AS paired,
+       (SELECT percentile_cont(.95) WITHIN GROUP (ORDER BY EXTRACT(epoch FROM f.created_at-e.at)*1000)
+        FROM active f JOIN events e ON f.order_id=e.order_id AND e.event='READY') AS offer_p95_ms
+FROM cohort;
+```
+
+## Other checks and limits
+
+- Initial local runs using a different HTTP transport reported 2.69 s and 3.00 s GPS p95. The current aiohttp driver reduced local contention. Saturated riders also skip waking waiting work on GPS updates.
+- A smaller hosted run assigned 12 orders to six riders, two each. The first full hosted attempt lost a Windows socket at 259 orders. The next cohort completed with 36 client socket-timeout retries and no duplicate acceptance. The client preserves request keys, signed bytes and event IDs, then checks ambiguous state changes by reading the order. Transport latency remains a risk. The tests do not establish 24-hour availability or city-wide sustained throughput.
+- On the initial Vercel deployment, [the signed walkthrough](../scripts/walkthrough.py) observed the first offer at 0.63 s and replacement at 31.41 s from READY request start. The original rider received 409 after timeout. An SSE stream changed from 270 to 98 seconds after a nearer fix. Cross-customer access, unpaid acceptance, modified payment body and replay all failed as expected.
+- [PostgreSQL tests](../tests/test_delivery.py) include 100 concurrent duplicate creates, 50 payment submissions, 50 worker calls on one order, 50 accept attempts and 30 orders contending for two slots. Tests explicitly move timestamps in the isolated database to exercise deadlines. The hosted walkthrough waits in real time.
+- 13 pytest cases passed locally. [GitHub Actions](https://github.com/HimanshuMankotia/OpenTomato/actions) uses PostgreSQL 17. Check the run for the intended commit before submission.
+- Browser verification used Chrome in a clean, nonpersistent context at desktop and phone widths, including the full creation-to-delivery journey with a browser-provided test fix. This does not prove physical phone motion, background tracking or traffic prediction.
+- Gitleaks 8.30.1 scanned all reachable Git history. A generic API key rule matched the non-secret text `RADIUS_METERS=3000` following an empty field in the initial `.env.example`. The historical line was verified and history was preserved. No actual credential was found. The current template quotes the empty value. The pinned Python runtime audit and frontend dependency audit returned no known vulnerabilities.
+
+See [README](../README.md) for commands. Test cohorts are isolated and do not supply riders to visitor orders.

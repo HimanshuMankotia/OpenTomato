@@ -202,7 +202,10 @@ def test_surge_and_roles(api):
     a = ready(api, u, s)
     ready(api, u, s)
     process(UUID(a["id"]))
-    assert offers(api, r)[0]["surge"]
+    assert set(offers(api, r)[0]) == {"order_id", "offer_id"}
+    assert api.get(f"/api/riders/{r['id']}/offers?details=true", headers=headers(r)).json()["offers"][0][
+        "surge"
+    ]
     assert api.get("/api/ops/delays", headers=headers(u)).status_code == 403
     assert (
         api.post("/api/riders/" + r["id"] + "/location", headers=headers(u), json=near).status_code
@@ -214,3 +217,67 @@ def test_surge_and_roles(api):
         ).status_code
         == 422
     )
+
+
+def test_contract_and_rate_window(api):
+    schema = api.get("/openapi.json").json()
+    for method, path in [
+        ("post", "/api/eval/actors"),
+        ("post", "/api/orders"),
+        ("post", "/api/orders/{id}/status"),
+        ("post", "/api/riders/{id}/location"),
+        ("get", "/api/riders/{id}/offers"),
+        ("post", "/api/riders/{id}/offers/{offerId}/accept"),
+        ("get", "/api/orders/{id}"),
+        ("get", "/api/orders/{id}/track"),
+        ("post", "/api/payments/webhook"),
+        ("post", "/api/support/ask"),
+    ]:
+        assert method in schema["paths"][path]
+    u, s, _, _ = setup(api)
+    o = create(api, u, s).json()
+    for i in range(16):
+        res = api.post(
+            "/api/support/ask",
+            headers=headers(u),
+            json={"order_id": o["id"], "question": "why is it late?"},
+        )
+        if i < 15:
+            assert res.status_code == 200
+            assert res.json()["delay_reason"] == "PAYMENT_PENDING"
+            assert res.json()["eta_seconds"] is None
+            assert set(res.json()["tools_used"]) == {
+                "get_order_status",
+                "get_current_eta",
+                "get_order_timeline",
+                "get_rider_location",
+                "classify_delivery_delay",
+            }
+        else:
+            assert res.status_code == 429 and res.json()["error"]["code"] == "RATE_LIMITED"
+
+
+def test_bad_batch_does_not_consume_second_slot(api):
+    u, s, (r,), _ = setup(api, n=1)
+    ping(api, r)
+    first = ready(api, u, s)
+    process(UUID(first["id"]))
+    take(api, r, offers(api, r)[0])
+    other = api.post(
+        "/api/orders",
+        headers=headers(u) | {"Idempotency-Key": str(uuid4())},
+        json={
+            "restaurant_id": s["id"],
+            "items": [{"name": "Meal", "quantity": 2, "price": 60.25}],
+            "delivery": near | {"lng": 77.54},
+        },
+    ).json()
+    assert other["total"] == 120.5
+    # The pickup is in common but the direct route to this stop is in the opposite direction.
+    with db() as c:
+        c.execute("UPDATE orders SET lng=77.64 WHERE id=%s", (first["id"],))
+    assert api.post("/api/payments/webhook", **sign(other)).status_code == 200
+    for step in ("ACCEPTED", "READY"):
+        assert status(api, s, other, step).status_code == 200
+    process(UUID(other["id"]))
+    assert offers(api, r) == []

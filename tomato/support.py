@@ -47,13 +47,15 @@ def local_intent(question):
 
 
 def route(question):
+    model = os.getenv("AI_MODEL", "local")
+    if model == "local":
+        return local_intent(question), "local_model"
     try:
         key = os.getenv("AI_GATEWAY_API_KEY")
         if HOSTED and not key:
             from vercel.oidc import get_vercel_oidc_token_sync
 
             key = get_vercel_oidc_token_sync()
-        model = os.getenv("AI_MODEL")
         if key and model:
             res = httpx.post(
                 "https://ai-gateway.vercel.sh/v1/chat/completions",
@@ -115,18 +117,35 @@ REASONS = {
 }
 
 
+class OrderTools:
+    """Only an authorized order can become a tool context. No model-provided identifiers."""
+
+    def __init__(self, c, user, oid):
+        self.view, self.record = snapshot(c, user, oid)
+
+    def get_order_status(self):
+        return self.view["status"]
+
+    def get_current_eta(self):
+        return self.view["eta_seconds"]
+
+    def get_rider_location(self):
+        return self.view["rider_location"]
+
+    def get_order_timeline(self):
+        return self.view["timeline"]
+
+    def classify_delivery_delay(self):
+        return classify(self.view, self.record)
+
+
 def answer(user, oid, question):
     selected, mode = route(question)
     with db() as c:
-        s, o = snapshot(c, user, oid)
+        context = OrderTools(c, user, oid)
+        s = context.view
         # One authorized snapshot across every tool prevents contradictory statements mid-transition.
-        handlers = {
-            "get_order_status": lambda: s["status"],
-            "get_current_eta": lambda: s["eta_seconds"],
-            "classify_delivery_delay": lambda: classify(s, o),
-            "get_rider_location": lambda: s["rider_location"],
-            "get_order_timeline": lambda: s["timeline"],
-        }
+        handlers = {name: getattr(context, name) for name in TOOLS}
         plan = [
             selected,
             "get_order_status",

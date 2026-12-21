@@ -59,7 +59,7 @@ def snapshot(c, u, oid):
         partner = one(
             c,
             """SELECT o.* FROM orders o JOIN offers a ON a.order_id=o.id
-           JOIN offers b ON b.order_id=%s WHERE a.state='ACCEPTED' AND b.state='ACCEPTED'
+           JOIN offers b ON b.order_id=%s AND b.rider_id=a.rider_id WHERE a.state='ACCEPTED' AND b.state='ACCEPTED'
            AND (a.batch_with=b.order_id OR b.batch_with=a.order_id)""",
             oid,
         )

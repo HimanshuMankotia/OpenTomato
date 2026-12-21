@@ -390,7 +390,7 @@ function updateGPS() {
     icon("locate-fixed") + (sharing ? "Stop sharing" : "Share live GPS");
   $("#gpsnote").textContent =
     gpsInfo ||
-    "Share a fresh fix every 5 seconds with this page open. Riders go offline after 60 seconds of silence.";
+    "Keep the rider view open to share GPS every 5 seconds. A rider goes offline after 60 seconds without a fix.";
 }
 async function shareGPS() {
   const s = active;
@@ -399,6 +399,7 @@ async function shareGPS() {
   let busy = false;
   async function poll() {
     if (sharing !== s.rider.id || busy) return;
+    const started = performance.now();
     busy = true;
     try {
       const fix = await locate();
@@ -413,7 +414,11 @@ async function shareGPS() {
     } finally {
       busy = false;
       updateGPS();
-      if (sharing === s.rider.id) gpsTimer = setTimeout(poll, 5000);
+      if (sharing === s.rider.id)
+        gpsTimer = setTimeout(
+          poll,
+          Math.max(250, 5000 - (performance.now() - started)),
+        );
     }
   }
   gpsInfo = "Waiting for device location…";
@@ -469,7 +474,7 @@ function workspace() {
  <div id="state"><p>Connecting to order…</p></div>
  ${
    page === "rider"
-     ? `<div class="flow">${button("gps", "Share live GPS", "locate-fixed", true)}
+     ? `<div class="flow" id="sharing">${button("gps", "Share live GPS", "locate-fixed", true)}
  <p class="sm" id="gpsnote"></p>
  ${button("pin", "Send one map position", "map-pin")}
  ${s.customer ? button("pair", "Pair a rider phone", "qr-code") : ""}
@@ -524,7 +529,7 @@ function workspace() {
     async function refresh() {
       try {
         const { offers } = await api(
-          "riders/" + s.rider.id + "/offers",
+          "riders/" + s.rider.id + "/offers?details=true",
           s.rider,
         );
         if (rev !== id) return;
@@ -608,6 +613,7 @@ function display(o) {
     eta = o.eta_seconds,
     rider = o.rider_location;
   if (closed(o) && sharing === s.rider.id) stopGPS();
+  if (closed(o) && $("#sharing")) $("#sharing").style.display = "none";
   const status =
     o.status === "READY"
       ? {

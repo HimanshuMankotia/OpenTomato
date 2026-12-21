@@ -23,19 +23,47 @@ async def run(args):
     secret = os.environ["WEBHOOK_SECRET"].encode()
     async with aiohttp.ClientSession(
         base_url=args.url.rstrip("/") + "/api/",
-        connector=aiohttp.TCPConnector(limit=24),
-        timeout=aiohttp.ClientTimeout(total=30),
+        connector=aiohttp.TCPConnector(limit=36, keepalive_timeout=8),
+        timeout=aiohttp.ClientTimeout(total=30, sock_read=8),
     ) as client:
+        retries = Counter()
 
         async def call(path, actor=None, data=None, headers=None, raw=None):
             h = headers or {}
             if actor:
                 h["Authorization"] = "Bearer " + actor["token"]
             method = "GET" if data is None and raw is None else "POST"
-            async with client.request(method, path, headers=h, json=data, data=raw) as res:
-                if res.status >= 400:
-                    raise RuntimeError(f"{method} {path} {res.status} {(await res.text())[:180]}")
-                return await res.json()
+            # A dropped response does not establish whether the transaction committed.
+            # Preserve checkout keys and webhook bytes. Reconcile ambiguous 409s by reading back.
+            for attempt in range(4):
+                try:
+                    async with client.request(method, path, headers=h, json=data, data=raw) as res:
+                        if res.status == 409 and attempt and path.endswith("/status"):
+                            view = await call(path.removesuffix("/status"), actor)
+                            if view["status"] == data["status"]:
+                                return view
+                        if res.status == 409 and attempt and raw:
+                            oid = json.loads(raw)["data"]["order_id"]
+                            view = await call("orders/" + oid, shop)
+                            if view["payment_status"] == "SUCCEEDED":
+                                return view
+                        if res.status in (502, 503, 504):
+                            raise aiohttp.ServerDisconnectedError(f"upstream {res.status}")
+                        if res.status >= 400:
+                            raise RuntimeError(
+                                f"{method} {path} {res.status} {(await res.text())[:180]}"
+                            )
+                        return await res.json()
+                except (
+                    aiohttp.ClientConnectionError,
+                    aiohttp.ClientPayloadError,
+                    TimeoutError,
+                    OSError,
+                ) as exc:
+                    if attempt == 3 or path == "eval/actors":
+                        raise
+                    retries[type(exc).__name__] += 1
+                    await asyncio.sleep(0.25 * 2**attempt)
 
         people = await call(
             "eval/actors",
@@ -151,6 +179,7 @@ async def run(args):
                     gps_p95_ms=p95(gps),
                     ready_to_accept_p95_ms=p95(latencies),
                     unique_assignments=len(accepted),
+                    transport_retries=retries,
                 ),
                 indent=2,
             )

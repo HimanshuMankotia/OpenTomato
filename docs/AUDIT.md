@@ -1,0 +1,30 @@
+# OpenTomato evidence checklist
+
+Baseline on December 21, 2026. Repeat on December 26 against the latest deployed revision. The brief assigns 100 base points to eight categories. It describes 30 shared bonus points without individual feature weights. The ranges below are coverage labels for the published totals. There is no official per-point rubric or awarded score here.
+
+| Coverage | Published points | Verification | Caveat |
+| --- | ---: | --- | --- |
+| 01–10 · M1 API and auth | 10 | [OpenAPI](https://opentomato.vercel.app/docs), [JWT and errors](../tomato/core.py), role, validation, ownership and endpoint tests | Demo identities, no public admin password |
+| 11–25 · M2 state and idempotency | 15 | [Order transitions](../tomato/orders.py), 100 copies of one checkout, conflicting key, unpaid and illegal moves, cancellation | Cancellation windows are documented policy choices |
+| 26–35 · M3 location | 10 | [GPS upsert](../tomato/tracking.py), [GiST index](../migrations/001_dispatch.sql), stale rider exclusion and old timestamp rejection. Hosted cohort sent 2,457 updates | Measured GPS p95 was 981 ms on the hosted client |
+| 36–55 · M4 dispatch | 20 | [Reservation worker](../tomato/dispatch.py), [test results](TEST_RESULTS.md), real expiry, late acceptance rejection, 300 orders with 200 unique active assignments, 100 waiting and max load two | Intake 119.59 s. Last READY response at 120.66 s. 36 socket retries |
+| 56–70 · M5 tracking and ETA | 15 | [SSE](../app.py), [walkthrough](../scripts/walkthrough.py) and live GPS updates reducing ETA. Offline test withholds the estimate. UI reconnects with complete timeline | Heuristic ETA. Physical road and phone trial pending |
+| 71–80 · M6 payment | 10 | [Verifier](../tomato/orders.py), bad signature, expiry, altered raw payload, amount mismatch, concurrent replay and acceptance gate | Required test provider only |
+| 81–90 · M7 support | 10 | [Five read-only tools](../tomato/support.py), [classifier tests](../tests/test_support.py), grounded status, unknown-cause handling, stale rider classification and admin delays endpoint | Small English intent classifier. Optional hosted LLM is disabled |
+| 91–100 · Engineering | 10 | [CI](https://github.com/HimanshuMankotia/OpenTomato/actions), migration, simulator, deployed [application](https://opentomato.vercel.app), [README](../README.md) and [architecture](../ARCHITECTURE.md) | Genuine five-day history remains in progress |
+| G1 | Good to have | [Concurrency integration suite](../tests/test_delivery.py) verifies both same-order and last-slot races in PostgreSQL | Isolated DB required |
+| G2 | Good to have | [Simulator](../scripts/simulate.py) defaults to 200 orders, 100 moving riders. Full run used 300 | Synthetic motion is test-only |
+| Batching | Shared +30 | [Pairing logic](../tomato/geo.py), two-stop order view, incompatible destination rejection and 100 paired second orders on hosted data | Capacity two, shared pickup and bounded estimated detour |
+| Surge | Shared +30 | [Bonus walkthrough](../scripts/bonus.py) exercises an approximately 4.45 km rider outside normal search, then increases local demand | Demand pressure expands radius, never changes fees |
+| Rate limits | Shared +30 | Support test verifies shared counter, 15 successful responses and HTTP 429 on request 16 | Per-identity fixed windows. Provisioning also limited by client address |
+
+## Exact contract
+
+The [schema regression](../tests/test_delivery.py) pins the methods and paths. The actor response contains riders, restaurants and customers with IDs and signed tokens, plus capacity for riders. Offer polling defaults to offer_id and order_id. A signed payment covers the exact raw bytes. Order views include id, status and numeric total. The support registry uses get_order_status, get_rider_location, get_current_eta, get_order_timeline and classify_delivery_delay. The supplied mandatory section names the endpoint and questions without prescribing additional model tool names.
+
+## Submission gates
+
+- Public GitHub and live access verified on Dec 21. Recheck public status, private browser access, secret scans, source SHA, deploy health, CI and all evidence before handoff.
+- The first real commit day is Dec 21. Count actual distinct IST dates, never scheduled dates. Inspect both author and commit timestamps.
+- Confirm the organizer's private unlock timestamp and any additional participant-only instructions. The full scoring result belongs to the judges.
+- See [the work calendar](REVIEW.md). The participant must explicitly authorize submission.

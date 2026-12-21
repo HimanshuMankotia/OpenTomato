@@ -2,9 +2,11 @@
 
 import os
 from threading import Thread
+
 import uvicorn
-from tomato.dispatch import run
+
 from scripts.migrate import migrate
+from tomato.dispatch import run
 
 if __name__ == "__main__":
     migrate()

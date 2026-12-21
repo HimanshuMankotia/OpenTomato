@@ -1,16 +1,111 @@
 # 🍅 OpenTomato
 
-Live food delivery dispatch with a FastAPI API, PostgreSQL spatial index, capacity reservations, a private queue worker and a multi-device tracking UI.
+[Live application](https://opentomato.vercel.app) · [Interactive API docs](https://opentomato.vercel.app/docs) · [OpenAPI JSON](https://opentomato.vercel.app/openapi.json) · [Architecture](ARCHITECTURE.md) · [Test results](docs/TEST_RESULTS.md)
 
-[Design and industry research](docs/DESIGN.md) · [Illustration credits](docs/ARTWORK.md)
+OpenTomato dispatches paid food orders to nearby riders. Every active offer reserves a real capacity slot in PostgreSQL. Customers see order changes, rider fixes and an estimated arrival time over Server-Sent Events.
 
-## Run locally
+## Try a delivery
 
-Use Python 3.13, uv and an empty PostgreSQL database with cube and earthdistance available. Copy `.env.example` to `.env`, configure DATABASE_URL and set independent random JWT_SECRET and WEBHOOK_SECRET values. Enable ENABLE_EVAL for the hackathon.
+1. Open **New delivery**. Set the restaurant near the rider, choose a drop-off on the map, enter an amount in rupees and place the order. The browser can use device location, a map click or coordinates. The initial viewport may be centered on an approximate area supplied by Vercel.
+2. Select **Confirm test payment**, then **Open restaurant**. Accept the order and mark the food ready.
+3. Open **Rider**. For a two-device demonstration, choose **Pair a rider phone** and scan the private QR code on the second phone. On the rider device select **Share live GPS**. Keep this view in the foreground. An explicit one-time map position is available if GPS is denied.
+4. Accept the offer within 30 seconds, then confirm pickup. On the original device open **Live map** or **Support** and ask where the order is or why it is late. Return to the rider device to confirm delivery.
 
-```sh
-uv sync --locked
-uv run python -m scripts.dev
+This is an isolated evaluation deployment. Payments are simulated, GPS sharing is opt-in, and rider links carry private, time-limited access. Use test data. The site does not continuously track a phone with a closed browser.
+
+## Test logins
+
+No shared password is needed. The UI provisions temporary identities at checkout. For API testing, POST the following body to `/api/eval/actors` or use **Try it out** under [Evaluation](https://opentomato.vercel.app/docs). Coordinates below are an illustrative test input only.
+
+```json
+{"riders":2,"restaurants":1,"customers":1,"near":{"lat":12.971,"lng":77.594},"rider_capacity":2}
 ```
 
-Visit http://127.0.0.1:8000 and /docs. The development entrypoint migrates the database and starts four queue consumers alongside Uvicorn. Use a separate database for tests.
+| Identity | How to sign in | Permissions |
+| --- | --- | --- |
+| Customer | `customers[0].token` | Create, pay, track, ask about and cancel own placed orders |
+| Restaurant | `restaurants[0].token` | Accept paid orders, mark ready and cancel accepted orders |
+| Rider | `riders[0].token` | Update own position, view and accept offers, collect and deliver |
+| Admin | Run `uv run python -m scripts.admin` with the server's signing environment to issue a one-hour token | Read operational delays and cancel before pickup |
+
+Paste the token under **Authorize** in Swagger or send `Authorization: Bearer <token>`. The three evaluation JWTs last six hours. Each provisioning call creates a separate fleet. Use IDs and tokens from the same response. A rider is offline until its first GPS fix. The test hook never issues admin tokens.
+
+## API contract
+
+| Method and path | Input and behavior |
+| --- | --- |
+| POST `/api/eval/actors` | Flag-gated actor provisioning as above |
+| POST `/api/orders` | Customer JWT and `Idempotency-Key`. Pass `restaurant_id`, `total` and `delivery` with lat and lng. Alternatively pass `items` with name, quantity and price. Without a destination the API uses the customer's provisioned point. Returns 201 or 200 on an identical retry and 409 on conflicting key reuse |
+| POST `/api/payments/webhook` | Signed raw JSON event. No JWT. Success records payment and leaves the restaurant decision pending |
+| POST `/api/orders/{id}/status` | JSON field `status`. Restaurant advances ACCEPTED → READY. Assigned rider advances PICKED_UP → DELIVERED. See cancellation rules in [architecture](ARCHITECTURE.md) |
+| POST `/api/riders/{id}/location` | Send `lat`, `lng` and optionally ISO `captured_at` every five seconds |
+| GET `/api/riders/{id}/offers` | Own live offers with `offer_id` and `order_id`. The UI opts into `?details=true` for deadline, pickup and route metadata |
+| POST `/api/riders/{id}/offers/{offerId}/accept` | Rider JWT. Empty body allowed. Late acceptance returns 409 |
+| GET `/api/orders/{id}` | Includes `id`, `status`, numeric `total`, payment and dispatch state, timeline, position and ETA |
+| GET `/api/orders/{id}/track` | Customer or admin JWT. SSE events `snapshot` and `update` carry a full order view. Reconnect after 50 seconds until terminal. Example command below |
+| POST `/api/support/ask` | Pass `order_id` and `question`. Returns grounded answer, tools used, delay classification, ETA and routing mode |
+| GET `/api/ops/delays` | Admin's oldest 100 open orders with delay reasons |
+
+Errors share `error.code`, `error.message` and `error.request_id`. For SSE use a header-capable client such as fetch or curl. Tokens never need to go in query strings.
+
+```sh
+curl -N -H "Authorization: Bearer $CUSTOMER_TOKEN" "https://opentomato.vercel.app/api/orders/$ORDER_ID/track"
+```
+
+For the payment provider use an event with `id`, `type` set to `payment.succeeded`, and `data` containing `order_id` and the order's exact `amount`. Set `X-Signature` to `t=<unix_seconds>,v1=<lowercase_hex>`. Sign the timestamp, a literal period and the raw body bytes with HMAC-SHA256 using the evaluator's webhook secret. [Executable signing example](scripts/walkthrough.py). The hosted test secret is configured independently of the JWT secret.
+
+## Setup
+
+Use Python 3.13, [uv](https://docs.astral.sh/uv/) and an empty PostgreSQL 17+ database with permission to enable cube and earthdistance. No Node build is required.
+
+1. Clone this repository and copy [`.env.example`](.env.example) to `.env`. Set `DATABASE_URL`, a random `JWT_SECRET` of at least 32 characters and an independent `WEBHOOK_SECRET`. Generate a value with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Set `ENABLE_EVAL=true` to use evaluation actors and the UI test payment provider.
+2. Run `uv sync --locked`, then `uv run python -m scripts.dev`. It applies versioned migrations and starts four consumers and Uvicorn. Open [localhost](http://127.0.0.1:8000) or [local Swagger](http://127.0.0.1:8000/docs).
+3. For separate services, run `uv run python -m scripts.migrate` once, then `uv run uvicorn app:app` and `uv run python -m tomato.dispatch` in separate terminals.
+
+For Vercel, connect the repository using the FastAPI preset and a pooled Neon connection as `DATABASE_URL`. Apply migrations with a direct connection before deploying. Set production secrets and the evaluation flag on the project. The private subscriber in `pyproject.toml` consumes the `opentomato-dispatch` topic using the deployment identity. Static assets live under `public/`. No open web worker endpoint or in-memory shared state is required.
+
+## Reproduce the checks
+
+For pytest, use a dedicated database with no active workers and set `ALLOW_DB_TESTS=1` and `ENABLE_EVAL=true`. Run `uv run python -m scripts.migrate` and `uv run pytest -q`. [CI](.github/workflows/test.yml) provisions a fresh PostgreSQL service.
+
+For the HTTP tests, use a running server with its worker and matching webhook secret. Pass a test center explicitly. These commands create isolated synthetic orders and never read device GPS.
+
+```sh
+uv run python -m scripts.walkthrough --url http://127.0.0.1:8000 --lat 12.971 --lng 77.594
+uv run python -m scripts.bonus --url http://127.0.0.1:8000 --lat 12.971 --lng 77.594
+uv run python -m scripts.simulate --lat 12.971 --lng 77.594
+uv run python -m scripts.simulate --lat 12.971 --lng 77.594 --orders 300 --riders 100 --seconds 120
+```
+
+The simulator defaults to 200 orders and 100 moving riders. It holds accepted deliveries open to stress the two-slot ceiling. With 300 orders the correct saturated outcome is 200 assigned and 100 waiting. It checks every order's assignment history against rider acknowledgements. It leaves the cohort in place for auditing.
+
+## Feature status
+
+| Area | Status |
+| --- | --- |
+| M1–M2 | JWT roles, ownership, validation, uniform errors, legal transitions, cancellation and idempotent creation implemented |
+| M3–M4 | Spatial GPS index, 60-second freshness, async worker, 30-second offers and database slot constraints implemented |
+| M5 | Live SSE, reconnect, last-known location and dynamic distance/speed ETA implemented. No road routing or traffic feed |
+| M6 | Signed mock payment, timestamp check, amount matching and replay protection implemented |
+| M7 | Local intent model and authorized tool calls live. Optional Vercel AI Gateway integration requires account activation |
+| G1–G2 | PostgreSQL contention tests, CI, signed walkthrough and paced simulator included |
+| Bonus | Same-pickup two-order batching, pressure-based radius expansion and shared rate limits implemented |
+| UI | Customer, restaurant, rider, dispatch and support views. Browser GPS tested with controlled positions. Physical movement and OS permission behavior still need device verification |
+
+## Measurements and limits
+
+The Dec 21 hosted run created 300 orders in 119.59 seconds by database timestamps. With 100 riders holding two slots each, 200 orders had distinct assignments and 100 stayed queued. No duplicate assignment or capacity violation was observed. The 95th percentile from READY event to offer creation was 134 ms. From the remote simulator, GPS requests measured 981 ms and READY request to acceptance measured 2.36 seconds at the 95th percentile. The client retried 36 socket timeouts. The final READY acknowledgement arrived 120.66 seconds after the run started.
+
+This measures one paced test cohort, not a full 50,000-order day. An earlier hosted run stopped on a socket disconnect. The simulator now retries transport failures and checks ambiguous payment and status responses against order data. See [measurements and limitations](docs/TEST_RESULTS.md). The UI is an evaluation console. GPS permissions and tab throttling depend on the device. Pairing links are bearer credentials. There is no real money movement, road traffic feed, automatic refund or production identity onboarding.
+
+## AI usage log
+
+| Date | Use | Human-verifiable evidence |
+| --- | --- | --- |
+| Dec 21, 2026 | Codex analyzed the brief and earlier proposal, checked public engineering reports and implemented the API, UI, migrations, simulator, tests and deployment. | [Design sources](docs/DESIGN.md), [architecture](ARCHITECTURE.md), [test results](docs/TEST_RESULTS.md) and genuine Git history |
+| Dec 21, 2026 | Built-in image generation created the rider and workspace illustrations. | [Assets and prompts](docs/ARTWORK.md) |
+| Dec 21, 2026 | Support tried Vercel AI Gateway. The team received HTTP 403 because billing verification is required. The deployed path uses an in-process intent classifier. | [Implementation](tomato/support.py) and [intent tests](tests/test_support.py) |
+
+`AI_MODEL=local` uses a small English multinomial Naive Bayes model. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. No model can supply order IDs or write statuses. The response is rendered from authenticated data. Unconfirmed delay causes return UNKNOWN. To opt into a gateway model, configure a tool-capable model ID and an authorized gateway account. Only the question and tool definitions leave the app in that mode. Avoid personal details in questions.
+
+[Scoring evidence](docs/AUDIT.md) · [Review checklist](docs/REVIEW.md) · [Repository](https://github.com/HimanshuMankotia/OpenTomato)

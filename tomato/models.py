@@ -134,9 +134,12 @@ class Credentials(BaseModel):
     customers: list[ActorView]
 
 
-class Offer(BaseModel):
+class OfferRef(BaseModel):
     order_id: UUID
     offer_id: UUID
+
+
+class Offer(OfferRef):
     expires_at: datetime
     distance_m: int
     surge: bool
