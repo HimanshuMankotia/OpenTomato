@@ -1,6 +1,10 @@
 """The model can select tools. It cannot provide an order ID, SQL, or answer text."""
 
+import logging
 import os
+import re
+from collections import Counter
+from math import log
 
 import httpx
 
@@ -11,7 +15,35 @@ TOOLS = {
     "get_order_status": "Where is my order? Return the current payment, restaurant and dispatch states.",
     "get_current_eta": "When will it arrive? Read the latest GPS estimate and its freshness.",
     "classify_delivery_delay": "Why is my delivery late? Inspect timeline and dispatch evidence.",
+    "get_rider_location": "Where is the rider or delivery partner? Get the last observed coordinates.",
+    "get_order_timeline": "Show the history of changes and when an order reached a stage.",
 }
+
+# A small multinomial Naive Bayes intent model keeps selection available offline.
+# The training texts contain no orders, delivery facts, coordinates, or replies.
+EXAMPLES = {
+    "get_order_status": "where is my order status food update track current stage has my food shipped where order payment accepted restaurant preparing",
+    "get_rider_location": "where rider driver courier gps map position coordinates where is delivery partner show location near",
+    "get_current_eta": "eta when will it arrive arrival estimated minutes how soon time remaining when expect reach doorstep",
+    "classify_delivery_delay": "why late delay delayed why taking so long stuck slow held up behind schedule overdue not here yet what's wrong late reason",
+    "get_order_timeline": "history timeline show events changes list previous steps what happened when was accepted earlier progression",
+}
+COUNTS = {name: Counter(text.split()) for name, text in EXAMPLES.items()}
+VOCAB = set().union(*COUNTS.values())
+
+
+def local_intent(question):
+    tokens = [
+        t
+        for t in re.findall(r"[a-z]+", question.casefold())
+        if t in VOCAB and t not in {"my", "is", "it", "the"}
+    ]
+
+    def score(name):
+        counts = COUNTS[name]
+        return sum(log((counts[t] + 1) / (counts.total() + len(VOCAB))) for t in tokens)
+
+    return max(COUNTS, key=score)
 
 
 def route(question):
@@ -36,7 +68,6 @@ def route(question):
                         },
                         {"role": "user", "content": question},
                     ],
-                    "tool_choice": "required",
                     "tools": [
                         {
                             "type": "function",
@@ -59,15 +90,16 @@ def route(question):
             ]
             if name in TOOLS:
                 return name, "ai_gateway"
-    except Exception:
-        # Credentials, limits, invalid model output and timeouts cannot hide order data.
-        pass
-    q = question.casefold()
-    if any(w in q for w in ("why", "delay", "late", "slow", "stuck", "long")):
-        return "classify_delivery_delay", "rules"
-    return (
-        "get_current_eta" if any(w in q for w in ("eta", "when", "arrive")) else "get_order_status"
-    ), "rules"
+    except Exception as exc:
+        # No user text or credentials in application logs.
+        code = type(exc).__name__
+        if isinstance(exc, httpx.HTTPStatusError):
+            try:
+                code = str(exc.response.json().get("error", {}).get("code", ""))[:60]
+            except (ValueError, AttributeError):
+                code = str(exc.response.status_code)
+        logging.getLogger(__name__).warning("Gateway unavailable (%s), using local intent model", code)
+    return local_intent(question), "local_model"
 
 
 REASONS = {
@@ -92,8 +124,19 @@ def answer(user, oid, question):
             "get_order_status": lambda: s["status"],
             "get_current_eta": lambda: s["eta_seconds"],
             "classify_delivery_delay": lambda: classify(s, o),
+            "get_rider_location": lambda: s["rider_location"],
+            "get_order_timeline": lambda: s["timeline"],
         }
-        calls = list(dict.fromkeys([selected, *handlers]))
+        plan = [
+            selected,
+            "get_order_status",
+            "get_current_eta",
+            "get_rider_location",
+            "classify_delivery_delay",
+        ]
+        if selected == "classify_delivery_delay":
+            plan.append("get_order_timeline")
+        calls = list(dict.fromkeys(plan))
         facts = {name: handlers[name]() for name in calls}
     status = facts["get_order_status"]
     reason = facts["classify_delivery_delay"]
@@ -112,6 +155,19 @@ def answer(user, oid, question):
         "CANCELLED": "Your order was cancelled.",
     }
     parts = [words[status]]
+    loc = facts["get_rider_location"]
+    if selected == "get_rider_location":
+        parts.append(
+            f"Last rider fix at {loc['lat']:.5f}, {loc['lng']:.5f}."
+            if loc
+            else "There is no current rider fix."
+        )
+    if selected == "get_order_timeline":
+        parts.append(
+            "Recent events include "
+            + ", ".join(e["event"].lower().replace("_", " ") for e in facts["get_order_timeline"][-4:])
+            + "."
+        )
     if reason not in ("NONE", "UNKNOWN") or selected == "classify_delivery_delay":
         parts.append(REASONS[reason])
     if status not in ("DELIVERED", "CANCELLED"):
@@ -125,5 +181,5 @@ def answer(user, oid, question):
         selected_tool=selected,
         router=mode,
         order_id=oid,
-        rider_location=s["rider_location"],
+        rider_location=loc,
     )

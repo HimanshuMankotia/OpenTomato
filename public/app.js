@@ -129,7 +129,12 @@ function heading(title, description, action = "") {
   return `<section class="stackhead"><div><h2>${title}</h2><p>${description}</p></div>${action}</section>`;
 }
 function showMap(p, zoom = 15) {
-  map = L.map("map", { worldCopyJump: true, zoomControl: false, zoomAnimation: false, fadeAnimation: false });
+  map = L.map("map", {
+    worldCopyJump: true,
+    zoomControl: false,
+    zoomAnimation: false,
+    fadeAnimation: false,
+  });
   L.control.zoom({ position: "topright" }).addTo(map);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
@@ -586,7 +591,7 @@ function workspace() {
           order_id: s.id,
           question: $("#q").value,
         });
-        reply.innerHTML = `<p>${esc(result.answer)}</p><small>${result.router === "ai_gateway" ? "AI tool selection" : "Rule-based tool selection"} · ${label(result.delay_reason)}</small>`;
+        reply.innerHTML = `<p>${esc(result.answer)}</p><small>${result.router === "ai_gateway" ? "AI Gateway" : "Local intent model"} · ${label(result.selected_tool)}</small>`;
       } catch (err) {
         reply.textContent = err.message;
       }

@@ -117,3 +117,40 @@ class OrderView(BaseModel):
 
 class Failure(BaseModel):
     error: dict[str, str]
+
+
+class ActorView(BaseModel):
+    id: UUID
+    token: str
+
+
+class RiderView(ActorView):
+    capacity: int
+
+
+class Credentials(BaseModel):
+    riders: list[RiderView]
+    restaurants: list[ActorView]
+    customers: list[ActorView]
+
+
+class Offer(BaseModel):
+    order_id: UUID
+    offer_id: UUID
+    expires_at: datetime
+    distance_m: int
+    surge: bool
+    batch_with: UUID | None
+    pickup: Point
+
+
+class SupportReply(BaseModel):
+    order_id: UUID
+    status: str
+    answer: str
+    tools_used: list[str]
+    delay_reason: str
+    eta_seconds: int | None
+    rider_location: dict | None
+    selected_tool: str
+    router: str

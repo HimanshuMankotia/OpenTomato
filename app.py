@@ -16,7 +16,19 @@ from starlette.exceptions import HTTPException
 
 from tomato import dispatch, orders, support, tracking
 from tomato.core import EVAL, HOSTED, Error, auth, client_ip, db, limit, one, require
-from tomato.models import Actors, Ask, Create, Failure, OrderView, Payment, Ping, Update
+from tomato.models import (
+    Actors,
+    Ask,
+    Create,
+    Credentials,
+    Failure,
+    Offer,
+    OrderView,
+    Payment,
+    Ping,
+    SupportReply,
+    Update,
+)
 
 app = FastAPI(
     title="OpenTomato",
@@ -73,7 +85,7 @@ def health():
         return {"ok": bool(one(c, "SELECT version FROM tomato_schema LIMIT 1")), "evaluation": EVAL}
 
 
-@app.post("/api/eval/actors", tags=["Evaluation"])
+@app.post("/api/eval/actors", tags=["Evaluation"], response_model=Credentials)
 def create_actors(body: Actors, req: Request):
     """Provision an isolated fleet. Riders become available on their first GPS ping."""
     require(EVAL, 404, "DISABLED", "Evaluation is disabled.")
@@ -200,7 +212,7 @@ def location(id: UUID, body: Ping, u=Depends(auth)):
         return tracking.ping(c, u, body)
 
 
-@app.get("/api/riders/{id}/offers", tags=["Riders"])
+@app.get("/api/riders/{id}/offers", tags=["Riders"], response_model=dict[str, list[Offer]])
 def offers(id: UUID, u=Depends(auth)):
     rider(u, id)
     with db() as c:
@@ -259,7 +271,7 @@ async def track(id: UUID, req: Request, u=Depends(auth)):
     )
 
 
-@app.post("/api/support/ask", tags=["Support"])
+@app.post("/api/support/ask", tags=["Support"], response_model=SupportReply)
 def ask(body: Ask, u=Depends(auth)):
     u.check("customer", "admin")
     with db() as c:

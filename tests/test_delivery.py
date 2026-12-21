@@ -1,10 +1,15 @@
 """Black-box HTTP assertions plus Postgres checks at deliberately contested boundaries."""
 
-import os, time, hmac, json
+import hmac
+import json
+import os
+import time
 from concurrent.futures import ThreadPoolExecutor
-from uuid import uuid4, UUID
+from uuid import UUID, uuid4
+
 import pytest
 from fastapi.testclient import TestClient
+
 from app import app
 from tomato.core import db, one, token
 from tomato.dispatch import process

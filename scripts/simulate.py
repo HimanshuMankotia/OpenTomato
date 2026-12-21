@@ -1,8 +1,16 @@
 """Black-box, paced contention test. Synthetic motion is confined to this opt-in script."""
 
-import argparse, asyncio, json, hmac, os, time, math, statistics
-from uuid import uuid4
+import argparse
+import asyncio
+import hmac
+import json
+import math
+import os
+import statistics
+import time
 from collections import Counter
+from uuid import uuid4
+
 import aiohttp
 from dotenv import load_dotenv
 
