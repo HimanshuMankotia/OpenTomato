@@ -1,0 +1,6 @@
+{
+  "name": "opentomato-browser-checks",
+  "private": true,
+  "scripts": {"test": "node pairing.cjs"},
+  "devDependencies": {"playwright": "1.66.1"}
+}

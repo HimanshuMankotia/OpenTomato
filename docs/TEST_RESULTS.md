@@ -42,13 +42,21 @@ SELECT count(*) AS orders,
 FROM cohort;
 ```
 
+## Hosted regression on revision 8cf5bf9
+
+The [GitHub Actions run](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/50775711142) completed with 13 tests passing on PostgreSQL 17. The production deployment served this revision from public main.
+
+- The signed walkthrough observed the nearest offer at 0.86 s and the second at 31.61 s. After pickup, the streamed estimate fell from 270 to 98 seconds. The status and delay questions selected the expected local tools. When no delay reason was known, the response said so.
+- The [bonus exercise](../scripts/bonus.py) first excluded a rider 4,453 m away, then admitted the same rider under surge. The next offer was 111 m away. The two orders had stop numbers 1 and 2. Both reached delivery. The sixteenth support call in the minute returned 429.
+- A fresh 1440-pixel Chrome session opened the public site and rendered 15 Swagger operations. A second 390-pixel session opened the private rider pairing link with no personal login. The browser test waited for the customer view to show the new position transmitted from the rider view, then verified delivery and the answer to the status question. No browser exception occurred. The test uses controlled browser coordinates and reads the QR's pairing URL without touching the system clipboard.
+
 ## Other checks and limits
 
 - Initial local runs using a different HTTP transport reported 2.69 s and 3.00 s GPS p95. The current aiohttp driver reduced local contention. Saturated riders also skip waking waiting work on GPS updates.
 - A smaller hosted run assigned 12 orders to six riders, two each. The first full hosted attempt lost a Windows socket at 259 orders. The next cohort completed with 36 client socket-timeout retries and no duplicate acceptance. The client preserves request keys, signed bytes and event IDs, then checks ambiguous state changes by reading the order. Transport latency remains a risk. The tests do not establish 24-hour availability or city-wide sustained throughput.
 - On the initial Vercel deployment, [the signed walkthrough](../scripts/walkthrough.py) observed the first offer at 0.63 s and replacement at 31.41 s from READY request start. The original rider received 409 after timeout. An SSE stream changed from 270 to 98 seconds after a nearer fix. Cross-customer access, unpaid acceptance, modified payment body and replay all failed as expected.
 - [PostgreSQL tests](../tests/test_delivery.py) include 100 concurrent duplicate creates, 50 payment submissions, 50 worker calls on one order, 50 accept attempts and 30 orders contending for two slots. Tests explicitly move timestamps in the isolated database to exercise deadlines. The hosted walkthrough waits in real time.
-- 13 pytest cases passed locally. [GitHub Actions](https://github.com/HimanshuMankotia/OpenTomato/actions) uses PostgreSQL 17. Check the run for the intended commit before submission.
+- The first 13 pytest cases also passed locally. [GitHub Actions](https://github.com/HimanshuMankotia/OpenTomato/actions) uses PostgreSQL 17. Check the run for the intended commit before submission.
 - Browser verification used Chrome in a clean, nonpersistent context at desktop and phone widths, including the full creation-to-delivery journey with a browser-provided test fix. This does not prove physical phone motion, background tracking or traffic prediction.
 - Gitleaks 8.30.1 scanned all reachable Git history. A generic API key rule matched the non-secret text `RADIUS_METERS=3000` following an empty field in the initial `.env.example`. The historical line was verified and history was preserved. No actual credential was found. The current template quotes the empty value. The pinned Python runtime audit and frontend dependency audit returned no known vulnerabilities.
 

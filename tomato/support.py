@@ -25,7 +25,7 @@ EXAMPLES = {
     "get_order_status": "where is my order status food update track current stage has my food shipped where order payment accepted restaurant preparing",
     "get_rider_location": "where rider driver courier gps map position coordinates where is delivery partner show location near",
     "get_current_eta": "eta when will it arrive arrival estimated minutes how soon time remaining when expect reach doorstep",
-    "classify_delivery_delay": "why late delay delayed why taking so long stuck slow held up behind schedule overdue not here yet what's wrong late reason",
+    "classify_delivery_delay": "why late delay delayed why taking so long stuck slow held up behind schedule overdue not here yet what's wrong late reason order delayed order delay",
     "get_order_timeline": "history timeline show events changes list previous steps what happened when was accepted earlier progression",
 }
 COUNTS = {name: Counter(text.split()) for name, text in EXAMPLES.items()}

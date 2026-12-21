@@ -8,6 +8,7 @@ from tomato import support
     [
         ("Where is my order?", "get_order_status"),
         ("Why is it late?", "classify_delivery_delay"),
+        ("Is my order delayed?", "classify_delivery_delay"),
         ("Where is my rider?", "get_rider_location"),
         ("When will my order arrive?", "get_current_eta"),
         ("Show previous events", "get_order_timeline"),

@@ -79,6 +79,14 @@ uv run python -m scripts.simulate --lat 12.971 --lng 77.594 --orders 300 --rider
 
 The simulator defaults to 200 orders and 100 moving riders. It holds accepted deliveries open to stress the two-slot ceiling. With 300 orders the correct saturated outcome is 200 assigned and 100 waiting. It checks every order's assignment history against rider acknowledgements. It leaves the cohort in place for auditing.
 
+For an optional paired browser check, use Node 22+ and the [Playwright test](tests/browser/pairing.cjs). It opens two clean contexts and feeds them controlled test coordinates. Run the following in `tests/browser` with the API and worker running.
+
+```sh
+npm ci
+npx playwright install chromium
+npm test -- http://127.0.0.1:8000 12.971 77.594
+```
+
 ## Feature status
 
 | Area | Status |
@@ -104,6 +112,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | --- | --- | --- |
 | Dec 21, 2026 | Codex analyzed the brief and earlier proposal, checked public engineering reports and implemented the API, UI, migrations, simulator, tests and deployment. | [Design sources](docs/DESIGN.md), [architecture](ARCHITECTURE.md), [test results](docs/TEST_RESULTS.md) and genuine Git history |
 | Dec 21, 2026 | Built-in image generation created the rider and workspace illustrations. | [Assets and prompts](docs/ARTWORK.md) |
+| Dec 21, 2026 | Codex ran local and hosted checks, investigated a network disconnect, added bounded retries and verified a separate rider browser. | [Test record](docs/TEST_RESULTS.md) |
 | Dec 21, 2026 | Support tried Vercel AI Gateway. The team received HTTP 403 because billing verification is required. The deployed path uses an in-process intent classifier. | [Implementation](tomato/support.py) and [intent tests](tests/test_support.py) |
 
 `AI_MODEL=local` uses a small English multinomial Naive Bayes model. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. No model can supply order IDs or write statuses. The response is rendered from authenticated data. Unconfirmed delay causes return UNKNOWN. To opt into a gateway model, configure a tool-capable model ID and an authorized gateway account. Only the question and tool definitions leave the app in that mode. Avoid personal details in questions.

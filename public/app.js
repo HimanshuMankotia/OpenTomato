@@ -113,10 +113,6 @@ function on(sel, fn) {
       }
     };
 }
-function repeat(fn, ms) {
-  let t = setInterval(fn, ms);
-  clean.push(() => clearInterval(t));
-}
 function button(id, text, symbol, primary = false) {
   return `<button class="btn ${primary ? "primary" : ""}" id="${id}">${symbol ? icon(symbol) : ""}${text}</button>`;
 }

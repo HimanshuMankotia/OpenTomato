@@ -15,8 +15,8 @@ Baseline on December 21, 2026. Repeat on December 26 against the latest deployed
 | G1 | Good to have | [Concurrency integration suite](../tests/test_delivery.py) verifies both same-order and last-slot races in PostgreSQL | Isolated DB required |
 | G2 | Good to have | [Simulator](../scripts/simulate.py) defaults to 200 orders, 100 moving riders. Full run used 300 | Synthetic motion is test-only |
 | Batching | Shared +30 | [Pairing logic](../tomato/geo.py), two-stop order view, incompatible destination rejection and 100 paired second orders on hosted data | Capacity two, shared pickup and bounded estimated detour |
-| Surge | Shared +30 | [Bonus walkthrough](../scripts/bonus.py) exercises an approximately 4.45 km rider outside normal search, then increases local demand | Demand pressure expands radius, never changes fees |
-| Rate limits | Shared +30 | Support test verifies shared counter, 15 successful responses and HTTP 429 on request 16 | Per-identity fixed windows. Provisioning also limited by client address |
+| Surge | Shared +30 | [Hosted bonus walkthrough](TEST_RESULTS.md) verified a rider at 4,453 m was excluded until local demand increased | Demand pressure expands radius, never changes fees |
+| Rate limits | Shared +30 | [Hosted support check](TEST_RESULTS.md) verified 15 successful responses and HTTP 429 on request 16 | Per-identity fixed windows. Provisioning also limited by client address |
 
 ## Exact contract
 
