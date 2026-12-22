@@ -669,12 +669,17 @@ summary {
   position: absolute;
   left: 18px;
   bottom: 30px;
+  max-width: calc(100% - 36px);
   font-size: 14px;
   font-weight: 650;
   border-radius: 20px;
   padding: 9px 16px;
   background: white;
   box-shadow: 0 4px 15px #15120b19;
+}
+#mapnote.paused {
+  background: #fff2d2;
+  color: #76420a;
 }
 .pin {
   display: grid;

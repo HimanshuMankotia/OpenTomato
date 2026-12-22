@@ -1,6 +1,31 @@
+import secrets
+
 import pytest
 
-from tomato import support
+from tomato import core, support
+
+
+def test_jwt_and_payment_keys_must_be_separate(monkeypatch):
+    key = secrets.token_urlsafe(36)
+    monkeypatch.setenv("JWT_SECRET", key)
+    monkeypatch.setenv("WEBHOOK_SECRET", key)
+    with pytest.raises(RuntimeError, match="separate secrets"):
+        core.secret()
+    monkeypatch.setenv("JWT_SECRET", "short")
+    with pytest.raises(RuntimeError, match="32 characters"):
+        core.secret()
+
+
+def test_gateway_timeout_falls_back_without_logging_query(monkeypatch, caplog):
+    def timeout(*args, **kwargs):
+        raise support.httpx.ReadTimeout("No response")
+
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "unused")
+    monkeypatch.setenv("AI_MODEL", "unused")
+    monkeypatch.setattr(support.httpx, "post", timeout)
+    question = "Where is my rider?"
+    assert support.route(question) == ("get_rider_location", "local_model")
+    assert question not in caplog.text
 
 
 @pytest.mark.parametrize(

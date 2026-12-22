@@ -8,13 +8,16 @@ from .geo import batch_plan
 TOPIC = "opentomato-dispatch"
 
 
-def publish(oid, due, delay=0):
+def publish(oid, due=None, delay=0):
     # The order is already locked. An early consumer waits for the enqueue transaction.
     # Failure to publish aborts that transaction so a READY state can't lose its wakeup.
     if HOSTED:
         from vercel.queue.sync import send
 
-        send(TOPIC, {"order_id": str(oid), "due": due.isoformat()}, delay=delay or None)
+        payload = {"order_id": str(oid)}
+        if due is not None:
+            payload["due"] = due.isoformat()
+        send(TOPIC, payload, delay=delay or None)
 
 
 def enqueue(c, o):
@@ -37,11 +40,13 @@ def wake_waiters(c, fleet, count=2):
         ORDER BY CASE WHEN due<=statement_timestamp() THEN due END, created_at
         LIMIT %s FOR UPDATE SKIP LOCKED)
         UPDATE dispatch_jobs j SET due=clock_timestamp(), misses=0 FROM next
-        WHERE j.order_id=next.order_id RETURNING j.order_id,j.due""",
+        WHERE j.order_id=next.order_id RETURNING j.order_id""",
         (fleet, count),
     ).fetchall()
     for row in rows:
-        publish(row["order_id"], row["due"])
+        # A repair is an immediate nudge to check for due work. A backed-up
+        # broker may deliver it after another ping has nudged the same job.
+        publish(row["order_id"])
 
 
 def release(c, o):
@@ -157,10 +162,10 @@ def choose(c, o):
              WHERE f.rider_id=%s AND f.state IN ('PENDING','ACCEPTED')""",
             (uid,),
         ).fetchall()
-        # Only combine pairs. Higher-capacity vehicles can carry independent jobs.
-        if r["capacity"] == 2 and active and not batch_plan(active[0], o):
-            continue
-        partner = active[0]["id"] if r["capacity"] == 2 and active else None
+        # A route plan is optional. The locked, free slot determines capacity.
+        partner = None
+        if r["capacity"] == 2 and active and batch_plan(active[0], o):
+            partner = active[0]["id"]
         offer = one(
             c,
             """INSERT INTO offers(order_id,rider_id,slot,distance_m,surge,batch_with)
@@ -200,6 +205,10 @@ def process(oid=None, *, expected_due=None):
         )
         if not job or o["status"] != "READY" or o["rider_id"]:
             return False
+        if job["current_callback"] is False:
+            # A tagged delivery from an older schedule cannot claim a replacement.
+            # SQL NULL denotes a repair, legacy message or local worker.
+            return False
         if job["seconds_left"] > 0:
             if job["current_callback"]:
                 # Only the callback for this exact deadline can request redelivery.
@@ -207,7 +216,6 @@ def process(oid=None, *, expected_due=None):
 
                 raise RetryAfter(job["seconds_left"])
             return False
-        # Any delivery can safely drain overdue work, even during a queue backlog.
         expired = one(
             c,
             """UPDATE offers SET state='EXPIRED' WHERE order_id=%s AND state='PENDING'

@@ -2,6 +2,23 @@
 
 The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
 
+## December 23, 2026 · Independent capacity and reconnects
+
+The [local regression tests](../tests/test_delivery.py) passed with PostgreSQL 19, with 27 pytest cases in 17.19 seconds. The candidate OpenAPI document matched production revision `c5f331d` across all 15 operations and 15 component schemas. The pinned Python runtime and both npm dependency audits reported no known vulnerabilities.
+
+| Check | Observed result |
+| --- | --- |
+| Second slot | With one slot occupied, six orders competed for the other. One received an offer. Twenty-four attempts to accept it left two distinct active slots and two assignments in total. Both orders tracked the same GPS fix independently. Completing the first released one slot. This passed for different restaurants and for a rider already carrying a pickup. |
+| Route links | Incompatible destinations had no batch or stop number. Cancelling a partner removed its link from the pending offer response. Compatible pairs still received stop numbers. |
+| Deadlines | The early search callback requested the rounded-up time remaining on the database clock. The worker ignored superseded deadlines, rolled back on a lost expiry publication acknowledgement and produced one offer after retries. Duplicate immediate GPS signals still recovered work under a simulated queue delay. |
+| Fix order and authorization | The newest of 24 concurrent, out-of-order GPS updates survived. Replay, older and future-dated fixes left the snapshot unchanged. Unauthenticated, other-customer and rider access to the customer stream returned 401, 404 and 403 respectively. |
+| [Browser test](../tests/browser/pairing.cjs) | Three local Chrome contexts shared a delivery. One viewer disconnected and saw a paused ETA. The rider recovered a blocked upload without a second tap. The connected viewer received movement. The disconnected viewer caught up on reconnect with the same coordinates and history. Both saw delivery. Support passed with no page exceptions. Positions came from controlled browser geolocation. Physical phone testing remains open. |
+| Keys and support | Short or reused JWT keys were rejected. Simulated gateway timeout and invalid tool selection fell back to local routing. |
+
+The [simulator](../scripts/simulate.py) ran locally with four workers, 300 orders, 100 riders, 12 restaurant identities sharing the test center and 120 seconds of pacing. The last READY response arrived at 119.66 seconds. Database intake spanned 119.588 seconds. All 100 riders accepted orders from two different restaurants. SQL found 200 assignments for 200 distinct orders, 100 waiting jobs, zero accepted batch links and no more than two active slots per rider. The client observed 2,436 GPS writes, GPS p95 of 70 ms, READY-to-accept p95 of 1,043 ms and zero transport retries. The [smaller capacity exercise](../scripts/capacity.py) also completed all three deliveries locally.
+
+The production evaluation API created a test identity visible on Neon's free default branch. No expiration was listed for that branch. The check establishes current connectivity. Service availability through January 31, 2027 depends on future usage, quotas and account status.
+
 ## December 22, 2026 · Dispatch recovery
 
 The [PostgreSQL regression suite](../tests/test_delivery.py) and other pytest checks passed locally on PostgreSQL 19, with 19 tests in 7.09 seconds. The previous [GitHub run for `1c63353`](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/50776384868) passed 14 tests. The local OpenAPI document matched the deployed `1c63353` document exactly across all 15 operations and 15 component schemas.
@@ -19,6 +36,10 @@ These tests capture queue sends locally and use real database transactions. The 
 The separate [300-order simulation](../scripts/simulate.py) used a fresh local PostgreSQL 19 database, four worker threads and 100 simulated riders. Intake spanned 119.604 seconds by database timestamps. The last READY response arrived at 119.68 seconds. SQL confirmed 200 assignments for 200 distinct orders, 100 outstanding jobs and at most two active slots per rider. There were 2,436 GPS writes, a 62 ms GPS p95, a 1,079 ms READY-to-accept p95 and no transport retries. This measures local contention. The hosted timings below come from the earlier deployment.
 
 Gitleaks again flagged only the historical radius setting described below. The pinned runtime dependency audit and both npm audits reported no known vulnerabilities.
+
+### Hosted follow-up for `c5f331d`
+
+[GitHub Actions](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/50871627489) passed 19 tests in 4.31 seconds on PostgreSQL 17. Vercel served the matching public revision. The signed walkthrough saw offers at 0.58 and 31.26 seconds, rejected late acceptance, confirmed reassignment and observed the live ETA fall from 270 to 98 seconds. The bonus exercise checked a 4,453 m surge offer, a 111 m regular offer, two-stop delivery and HTTP 429 on support request 16. Two clean Chrome contexts completed pairing, GPS tracking, delivery and support without personal sign-in or browser exceptions.
 
 ## Full dispatch cohort
 

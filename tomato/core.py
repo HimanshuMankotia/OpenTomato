@@ -78,6 +78,8 @@ def secret():
     key = os.environ["JWT_SECRET"]
     if len(key) < 32:
         raise RuntimeError("JWT_SECRET must have at least 32 characters.")
+    if key == os.environ.get("WEBHOOK_SECRET"):
+        raise RuntimeError("Use separate secrets for JWTs and payment webhooks.")
     return key
 
 

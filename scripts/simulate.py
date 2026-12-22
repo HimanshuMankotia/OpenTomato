@@ -44,7 +44,7 @@ async def run(args):
                                 return view
                         if res.status == 409 and attempt and raw:
                             oid = json.loads(raw)["data"]["order_id"]
-                            view = await call("orders/" + oid, shop)
+                            view = await call("orders/" + oid, shop_for[oid])
                             if view["payment_status"] == "SUCCEEDED":
                                 return view
                         if res.status in (502, 503, 504):
@@ -68,10 +68,15 @@ async def run(args):
         people = await call(
             "eval/actors",
             data=dict(
-                riders=m, customers=m, restaurants=1, rider_capacity=2, near=dict(lat=lat, lng=lng)
+                riders=m,
+                customers=m,
+                restaurants=args.restaurants,
+                rider_capacity=2,
+                near=dict(lat=lat, lng=lng),
             ),
         )
-        shop = people["restaurants"][0]
+        shops = people["restaurants"]
+        shop_for = {}
         riders = people["riders"]
         gps = []
         ready_at = {}
@@ -94,6 +99,7 @@ async def run(args):
         async def start_order(i):
             await asyncio.sleep(max(0, start + i * args.seconds / n - time.monotonic()))
             customer = people["customers"][i % m]
+            shop = shops[i % len(shops)]
             o = await call(
                 "orders",
                 customer,
@@ -105,6 +111,7 @@ async def run(args):
                 {"Idempotency-Key": str(uuid4())},
             )
             oid = o["id"]
+            shop_for[oid] = shop
             raw = json.dumps(
                 dict(
                     id=str(uuid4()), type="payment.succeeded", data=dict(order_id=oid, amount=o["total"])
@@ -152,10 +159,17 @@ async def run(args):
         stop.set()
         await asyncio.gather(*fleet)
 
+        restaurants_by_rider = {uid: set() for uid in occupied}
+        for oid, uid in accepted.items():
+            restaurants_by_rider[uid].add(shop_for[oid]["id"])
+        independent = {uid for uid, shops_seen in restaurants_by_rider.items() if len(shops_seen) > 1}
+
         async def check(oid):
-            view = await call(f"orders/{oid}", shop)
+            view = await call(f"orders/{oid}", shop_for[oid])
             assert view["rider_id"] == accepted.get(oid)
             assert sum(e["event"] == "RIDER_ASSIGNED" for e in view["timeline"]) == int(oid in accepted)
+            if view["rider_id"] in independent:
+                assert not view["batch"] and view["stop_number"] is None, "False shared route"
             return view["dispatch_status"]
 
         states = Counter(await asyncio.gather(*(check(o) for o in ready_at)))
@@ -172,6 +186,8 @@ async def run(args):
                 dict(
                     orders=len(ready_at),
                     riders=m,
+                    restaurants=len(shops),
+                    multi_restaurant_riders=len(independent),
                     submission_seconds=round(submitted, 2),
                     states=states,
                     max_load=max(occupied.values(), default=0),
@@ -192,7 +208,13 @@ if __name__ == "__main__":
     parser.add_argument("--url", default="http://127.0.0.1:8000")
     parser.add_argument("--orders", type=int, default=200)
     parser.add_argument("--riders", type=int, default=100)
+    parser.add_argument(
+        "--restaurants", type=int, default=1, help="Rotate orders across 1 to 100 test kitchens"
+    )
     parser.add_argument("--seconds", type=float, default=120)
     parser.add_argument("--lat", type=float, required=True)
     parser.add_argument("--lng", type=float, required=True)
-    asyncio.run(run(parser.parse_args()))
+    args = parser.parse_args()
+    if not 1 <= args.restaurants <= 100:
+        parser.error("--restaurants must be between 1 and 100")
+    asyncio.run(run(args))

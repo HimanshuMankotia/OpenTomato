@@ -74,14 +74,18 @@ For the HTTP tests, use a running server with its worker and matching webhook se
 
 ```sh
 uv run python -m scripts.walkthrough --url http://127.0.0.1:8000 --lat 12.971 --lng 77.594
+uv run python -m scripts.capacity --url http://127.0.0.1:8000 --lat 12.971 --lng 77.594
 uv run python -m scripts.bonus --url http://127.0.0.1:8000 --lat 12.971 --lng 77.594
 uv run python -m scripts.simulate --lat 12.971 --lng 77.594
 uv run python -m scripts.simulate --lat 12.971 --lng 77.594 --orders 300 --riders 100 --seconds 120
+uv run python -m scripts.simulate --lat 12.971 --lng 77.594 --orders 300 --riders 100 --seconds 120 --restaurants 12
 ```
 
 The simulator defaults to 200 orders and 100 moving riders. It holds accepted deliveries open to stress the two-slot ceiling. With 300 orders the correct saturated outcome is 200 assigned and 100 waiting. It checks every order's assignment history against rider acknowledgements. It leaves the cohort in place for auditing.
 
-For an optional paired browser check, use Node 22+ and the [Playwright test](tests/browser/pairing.cjs). It opens two clean contexts and feeds them controlled test coordinates. Run the following in `tests/browser` with the API and worker running.
+The [capacity check](scripts/capacity.py) fills both slots from separate restaurants, verifies a third order waits and then accepts it while another delivery is in progress. The simulator's optional `--restaurants` argument alternates between separate kitchen identities at the supplied test center. It counts riders serving more than one kitchen and checks their orders for incorrect batch labels.
+
+For a browser check, use Node 22+ and the [Playwright test](tests/browser/pairing.cjs). It opens three isolated contexts with controlled coordinates. The two viewers share a test customer session in memory. The test disconnects one viewer, drops one rider upload and verifies automatic recovery, matching order histories, delivery and support. Run the following in `tests/browser` with the API and worker running.
 
 ```sh
 npm ci
@@ -95,14 +99,16 @@ npm test -- http://127.0.0.1:8000 12.971 77.594
 | --- | --- |
 | M1–M2 | JWT roles, ownership, validation, uniform errors, legal transitions, cancellation and idempotent creation implemented |
 | M3–M4 | Spatial GPS index, 60-second freshness, async worker, 30-second offers, database slot constraints and recovery of overdue jobs on GPS or slot release implemented |
-| M5 | Live SSE, reconnect, last-known location and dynamic distance/speed ETA implemented. No road routing or traffic feed |
+| M5 | Live SSE, full snapshots on reconnect, last-known location and dynamic distance/speed ETA. Disconnected viewers see a paused ETA. Temporary GPS failures retry automatically. No road routing or traffic feed |
 | M6 | Signed mock payment, timestamp check, amount matching and replay protection implemented |
 | M7 | Local intent model and authorized tool calls live. Optional Vercel AI Gateway integration requires account activation |
 | G1–G2 | PostgreSQL contention tests, CI, signed walkthrough and paced simulator included |
-| Bonus | Same-pickup two-order batching, pressure-based radius expansion and shared rate limits implemented |
+| Bonus | Compatible pickups can share a route. Independent orders can use the second slot across restaurants or after pickup. Pressure-based radius expansion and shared rate limits implemented |
 | UI | Customer, restaurant, rider, dispatch and support views. Browser GPS tested with controlled positions. Physical movement and OS permission behavior still need device verification |
 
 ## Measurements and limits
+
+The Dec 23 local multi-restaurant run placed 300 orders across 12 test restaurants in 119.59 seconds. All 100 riders took two orders from different restaurants. PostgreSQL confirmed 200 distinct assignments, zero incorrect batch links and 100 waiting jobs. GPS p95 was 70 ms and READY-to-accept p95 was 1.04 seconds.
 
 The Dec 21 hosted run created 300 orders in 119.59 seconds by database timestamps. With 100 riders holding two slots each, 200 orders had distinct assignments and 100 stayed queued. No duplicate assignment or capacity violation was observed. The 95th percentile from READY event to offer creation was 134 ms. From the remote simulator, GPS requests measured 981 ms and READY request to acceptance measured 2.36 seconds at the 95th percentile. The client retried 36 socket timeouts. The final READY acknowledgement arrived 120.66 seconds after the run started.
 
@@ -117,6 +123,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 21, 2026 | Codex ran local and hosted checks, investigated a network disconnect, added bounded retries and verified a separate rider browser. | [Test record](docs/TEST_RESULTS.md) |
 | Dec 21, 2026 | Support tried Vercel AI Gateway. The team received HTTP 403 because billing verification is required. The deployed path uses an in-process intent classifier. | [Implementation](tomato/support.py) and [intent tests](tests/test_support.py) |
 | Dec 22, 2026 | Codex traced early and missing callbacks, added deadline checks and recovery on rider activity, and tested process death and concurrent retries with isolated PostgreSQL. | [Dispatch worker](tomato/dispatch.py), [fault tests](tests/test_delivery.py) and [measurements](docs/TEST_RESULTS.md) |
+| Dec 23, 2026 | Codex investigated the capacity audit, separated independent orders from route pairing, hardened queue and tracking recovery, added key checks and tested two concurrent viewers with a paired rider. | [Capacity exercise](scripts/capacity.py), [browser test](tests/browser/pairing.cjs) and [results](docs/TEST_RESULTS.md) |
 
 `AI_MODEL=local` uses a small English multinomial Naive Bayes model. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. No model can supply order IDs or write statuses. The response is rendered from authenticated data. Unconfirmed delay causes return UNKNOWN. To opt into a gateway model, configure a tool-capable model ID and an authorized gateway account. Only the question and tool definitions leave the app in that mode. Avoid personal details in questions.
 

@@ -2,11 +2,13 @@
 
 import hmac
 import json
+import math
 import os
 import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
@@ -216,6 +218,8 @@ def test_deadline_retry_and_lost_expiry_recovery(api, broker):
     ping(api, a)
     recovery, delay = broker.pop()
     assert delay is None and recovery["order_id"] == o["id"]
+    match(expiry)
+    assert not broker  # Stale generation, even though the recovered job is due.
     assert not offers(api, b)  # The GPS handler only published a wakeup.
     race(lambda i: match(recovery if i % 2 else expiry))
     assert len(broker) == 1
@@ -247,6 +251,47 @@ def test_repair_skips_claimed_jobs_and_other_fleets(api, broker):
     assert [m["order_id"] for m, _ in broker] == [str(lost), str(locked)]
     race(lambda i: match(broker[i][0]), 2)
     assert len(offers(api, r)) == 1
+
+
+def test_repeated_gps_repair_does_not_starve_slow_queue(api, broker):
+    u, s, (r,), _ = setup(api, n=1)
+    o = ready(api, u, s)
+    broker.clear()
+    for _ in range(2):
+        with db() as c:
+            c.execute(
+                "UPDATE dispatch_jobs SET due=now()-interval '6 seconds' WHERE order_id=%s", (o["id"],)
+            )
+        ping(api, r)
+    (older, _), (newer, _) = broker
+    broker.clear()
+    match(older)
+    assert len(offers(api, r)) == len(broker) == 1
+    match(newer)
+    assert len(offers(api, r)) == len(broker) == 1
+
+
+def test_released_partner_disappears_from_offer_and_order(api):
+    u, s, (r,), _ = setup(api, n=1)
+    ping(api, r)
+    first = ready(api, u, s)
+    assert process(UUID(first["id"]))
+    assert take(api, r, offers(api, r)[0]).status_code == 200
+    second = ready(api, u, s)
+    assert process(UUID(second["id"]))
+
+    def pending():
+        return api.get(f"/api/riders/{r['id']}/offers?details=true", headers=headers(r)).json()[
+            "offers"
+        ][0]
+
+    assert pending()["batch_with"] == first["id"]
+    admin = {"token": token(uuid4(), "admin", uuid4())}
+    assert status(api, admin, first, "CANCELLED").status_code == 200
+    offer = pending()
+    assert offer["batch_with"] is None
+    confirmed = take(api, r, offer).json()
+    assert confirmed["id"] == second["id"] and not confirmed["batch"]
 
 
 def test_parked_job_ignores_duplicates_until_fresh_gps(api, broker):
@@ -433,7 +478,7 @@ def test_contract_and_rate_window(api):
             assert res.status_code == 429 and res.json()["error"]["code"] == "RATE_LIMITED"
 
 
-def test_bad_batch_does_not_consume_second_slot(api):
+def test_incompatible_destinations_use_independent_slots(api):
     u, s, (r,), _ = setup(api, n=1)
     ping(api, r)
     first = ready(api, u, s)
@@ -456,4 +501,122 @@ def test_bad_batch_does_not_consume_second_slot(api):
     for step in ("ACCEPTED", "READY"):
         assert status(api, s, other, step).status_code == 200
     process(UUID(other["id"]))
-    assert offers(api, r) == []
+    (f,) = offers(api, r)
+    assert f["order_id"] == other["id"]
+    assert not take(api, r, f).json()["batch"]
+    assert not api.get("/api/orders/" + first["id"], headers=headers(u)).json()["batch"]
+
+
+@pytest.mark.parametrize("after_pickup", [False, True])
+def test_two_independent_slots_under_contention(api, after_pickup):
+    actors = api.post(
+        "/api/eval/actors", json=dict(riders=1, restaurants=2, customers=1, near=near, rider_capacity=2)
+    ).json()
+    r, u = actors["riders"][0], actors["customers"][0]
+    shop, other_shop = actors["restaurants"]
+    ping(api, r)
+    first = ready(api, u, shop)
+    assert process(UUID(first["id"]))
+    assert take(api, r, offers(api, r)[0]).status_code == 200
+    if after_pickup:
+        assert status(api, r, first, "PICKED_UP").status_code == 200
+
+    # One test changes only the restaurant. The other keeps the pickup but has
+    # a delivery in progress. Neither should create a shared route.
+    ids = [UUID(ready(api, u, shop if after_pickup else other_shop)["id"]) for _ in range(6)]
+    race(lambda i: process(ids[i % len(ids)]))
+    details = api.get(f"/api/riders/{r['id']}/offers?details=true", headers=headers(r)).json()
+    (second,) = details["offers"]
+    assert second["batch_with"] is None and UUID(second["order_id"]) in ids
+    accepted = race(lambda _: take(api, r, second))
+    assert all(res.status_code == 200 and not res.json()["batch"] for res in accepted)
+    moved = near | {"lng": 77.596}
+    ping(api, r, moved)
+    for oid in (first["id"], second["order_id"]):
+        view = api.get("/api/orders/" + oid, headers=headers(u)).json()
+        assert not view["batch"] and view["stop_number"] is None
+        assert view["rider_location"]["lng"] == moved["lng"] and view["eta_seconds"] > 0
+    with db() as c:
+        rows = c.execute(
+            "SELECT slot,batch_with FROM offers WHERE rider_id=%s AND state='ACCEPTED'", (r["id"],)
+        ).fetchall()
+        assert len(rows) == len({row["slot"] for row in rows}) == 2
+        assert all(row["batch_with"] is None for row in rows)
+        assert one(c, "SELECT count(*) n FROM assignments WHERE rider_id=%s", r["id"])["n"] == 2
+    if not after_pickup:
+        assert status(api, r, first, "PICKED_UP").status_code == 200
+    assert status(api, r, first, "DELIVERED").status_code == 200
+    with db() as c:
+        c.execute("UPDATE dispatch_jobs SET due=now() WHERE order_id=ANY(%s)", (ids,))
+    race(lambda i: process(ids[i % len(ids)]))
+    assert len(offers(api, r)) == 1
+    assert status(api, r, {"id": second["order_id"]}, "PICKED_UP").status_code == 200
+
+
+def test_early_search_and_failed_expiry_publish(api, broker, monkeypatch):
+    u, s, (r,), _ = setup(api, n=1)
+    o = ready(api, u, s)
+    initial, _ = broker.pop()
+    with db() as c:
+        c.execute("UPDATE dispatch_jobs SET misses=4 WHERE order_id=%s", (o["id"],))
+    match(initial)  # No rider online, so wait for the next search.
+    search, delay = broker.pop()
+    assert delay == 16
+
+    def remaining():
+        with db() as c:
+            return math.ceil(
+                one(
+                    c,
+                    "SELECT extract(epoch FROM due-clock_timestamp()) AS s FROM dispatch_jobs WHERE order_id=%s",
+                    o["id"],
+                )["s"]
+            )
+
+    before = remaining()
+    with pytest.raises(queue.RetryAfter) as retry:
+        match(search)
+    assert 0 < remaining() <= retry.value.timeout_seconds <= before
+    ping(api, r)
+    wake, _ = broker.pop()
+    match(search)
+    assert not broker and not offers(api, r)
+    send = queue.send
+
+    def lose_ack(*args, **kwargs):
+        send(*args, **kwargs)
+        raise TimeoutError("Expiry publication acknowledgement lost")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(queue, "send", lose_ack)
+        with pytest.raises(TimeoutError):
+            match(wake)
+    orphan, _ = broker.pop()
+    match(orphan)
+    assert not broker and not offers(api, r)
+    race(lambda _: match(wake))
+    assert len(broker) == len(offers(api, r)) == 1
+
+
+def test_reordered_location_updates_and_stream_access(api):
+    u, shop, (r,), other = setup(api, n=1)
+    ping(api, r)
+    o = ready(api, u, shop)
+    assert process(UUID(o["id"]))
+    assert take(api, r, offers(api, r)[0]).status_code == 200
+    path = "/api/orders/" + o["id"]
+    assert api.get(path + "/track").status_code == 401
+    assert api.get(path + "/track", headers=headers(other)).status_code == 404
+    assert api.get(path + "/track", headers=headers(r)).status_code == 403
+    base = datetime.now(timezone.utc)
+    fixes = [
+        near
+        | {"lng": near["lng"] + i / 10000, "captured_at": (base + timedelta(milliseconds=i)).isoformat()}
+        for i in range(1, 25)
+    ]
+    race(lambda i: ping(api, r, fixes[(i * 7) % len(fixes)]))
+    before = api.get(path, headers=headers(u)).json()
+    assert before["rider_location"]["lng"] == fixes[-1]["lng"]
+    for stale in (fixes[0], fixes[-1], near | {"timestamp": (base + timedelta(minutes=5)).isoformat()}):
+        assert not ping(api, r, stale)["updated"]
+    assert api.get(path, headers=headers(u)).json() == before

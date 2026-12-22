@@ -10,7 +10,7 @@ GitHub reports the public repository was created on December 21 at 14:40:57 IST.
 | --- | --- |
 | Mon Dec 21 | Initial implementation, deployed queue and Postgres, tests, simulator, browser checks and project documentation |
 | Tue Dec 22 | Implemented deadline-aware retries and recovery of missing wakeups. [Tests](TEST_RESULTS.md) cover unacknowledged sends, worker termination before commit, duplicate delivery, contention and fleet isolation |
-| Wed Dec 23 | Expand real-time tests with concurrent viewers, reconnect during an update, out-of-order fixes and cross-device rider pairing. Verify a physical phone on HTTPS |
+| Wed Dec 23 | Tested two viewers, dropped GPS uploads, reconnect, reordered fixes and paired rider access. Audited two independent slots and delayed queue messages. Physical phone movement on HTTPS remains unverified |
 | Thu Dec 24 | Add route and surge decision explanations to the dispatch view, exercise boundary distances and both drop sequences |
 | Fri Dec 25 | Evaluate support on held-out paraphrases, add privacy tests and document measured intent accuracy and failure examples |
 | Sat Dec 26 | Verify all acceptance criteria against the latest deployed commit in a fresh browser. Prepare the submission and walkthrough. Submit only with the participant's explicit authorization |

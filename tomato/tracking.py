@@ -62,7 +62,8 @@ def snapshot(c, u, oid):
             c,
             """SELECT o.* FROM orders o JOIN offers a ON a.order_id=o.id
            JOIN offers b ON b.order_id=%s AND b.rider_id=a.rider_id WHERE a.state='ACCEPTED' AND b.state='ACCEPTED'
-           AND (a.batch_with=b.order_id OR b.batch_with=a.order_id)""",
+           AND ((a.batch_with=b.order_id AND b.created_at<=a.created_at)
+             OR (b.batch_with=a.order_id AND a.created_at<=b.created_at))""",
             oid,
         )
         loc = dict(lat=o["y"], lng=o["x"], last_seen=o["seen"], online=bool(o["online"]))

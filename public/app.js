@@ -70,8 +70,9 @@ function toast(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => (el.hidden = true), 4500);
 }
-async function api(path, actor, body, headers = {}) {
+async function api(path, actor, body, headers = {}, signal) {
   const res = await fetch("/api/" + path, {
+    signal,
     method: body ? "POST" : "GET",
     headers: {
       ...(body ? { "Content-Type": "application/json" } : {}),
@@ -81,8 +82,13 @@ async function api(path, actor, body, headers = {}) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const out = await res.json().catch(() => null);
-  if (!res.ok || !out)
-    throw Error(out?.error?.message || `Service unavailable (${res.status})`);
+  if (!res.ok || !out) {
+    const error = Error(
+      out?.error?.message || `Service unavailable (${res.status})`,
+    );
+    error.status = res.status;
+    throw error;
+  }
   return out;
 }
 async function health() {
@@ -188,12 +194,13 @@ function locate() {
           captured_at: new Date(pos.timestamp).toISOString(),
           accuracy: Math.round(pos.coords.accuracy),
         }),
-      () =>
-        reject(
-          Error(
-            "GPS unavailable. Allow location access or choose a point on the map.",
-          ),
-        ),
+      (reason) => {
+        const error = Error(
+          "GPS unavailable. Allow location access or choose a point on the map.",
+        );
+        error.retryFix = reason.code === 2 || reason.code === 3;
+        reject(error);
+      },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 },
     );
   });
@@ -375,6 +382,7 @@ async function list() {
 }
 function stopGPS() {
   clearTimeout(gpsTimer);
+  sharing?.abort();
   sharing = null;
   latest = null;
   gpsInfo = "";
@@ -391,26 +399,32 @@ function updateGPS() {
 async function shareGPS() {
   const s = active;
   if (sharing) return stopGPS();
-  sharing = s.rider.id;
-  let busy = false;
+  const session = new AbortController();
+  sharing = session;
   async function poll() {
-    if (sharing !== s.rider.id || busy) return;
+    if (sharing !== session) return;
     const started = performance.now();
-    busy = true;
     try {
       const fix = await locate();
-      if (sharing !== s.rider.id) return;
-      await sendFix(s, fix);
+      if (sharing !== session) return;
+      await sendFix(s, fix, session);
     } catch (e) {
-      if (sharing === s.rider.id) {
+      if (sharing !== session) return;
+      if (
+        e.retryFix ||
+        e instanceof TypeError ||
+        e.name === "TimeoutError" ||
+        e.status >= 500
+      ) {
+        gpsInfo = "Location update interrupted. Retrying automatically…";
+      } else {
         stopGPS();
         gpsInfo = e.message;
         toast(e.message);
       }
     } finally {
-      busy = false;
       updateGPS();
-      if (sharing === s.rider.id)
+      if (sharing === session)
         gpsTimer = setTimeout(
           poll,
           Math.max(250, 5000 - (performance.now() - started)),
@@ -421,10 +435,25 @@ async function shareGPS() {
   updateGPS();
   await poll();
 }
-async function sendFix(s, p) {
+async function sendFix(s, p, session = null) {
   let { accuracy, ...payload } = p;
-  const result = await api(`riders/${s.rider.id}/location`, s.rider, payload);
-  if (!result.updated) throw Error("The GPS fix was old. Please try again.");
+  const signal =
+    session && AbortSignal.any && AbortSignal.timeout
+      ? AbortSignal.any([session.signal, AbortSignal.timeout(12000)])
+      : session?.signal;
+  const result = await api(
+    `riders/${s.rider.id}/location`,
+    s.rider,
+    payload,
+    {},
+    signal,
+  );
+  if (sharing !== session || active !== s || page !== "rider") return;
+  if (!result.updated) {
+    if (!session) throw Error("The GPS fix was old. Please try again.");
+    gpsInfo = "Waiting for a newer GPS fix…";
+    return;
+  }
   latest = p;
   gpsInfo = `${accuracy != null ? "GPS ±" + accuracy + " m" : "Map pin"} · ${addr(p)} · ${clock(result.last_seen)}`;
   if (page === "rider" && active.id === s.id) {
@@ -487,7 +516,7 @@ function workspace() {
  }
  </div>
  <section class="panel details" id="history"><h3>Order activity</h3><p>Waiting for events…</p></section></div>
- <div class="mapbox"><div id="map"></div><span id="mapnote">Restaurant & drop-off</span></div></div>`,
+ <div class="mapbox"><div id="map"></div><span id="mapnote" role="status">Restaurant & drop-off</span></div></div>`,
   );
   showMap(s.pickup);
   pins(s.pickup, s.delivery, latest, true);
@@ -603,12 +632,24 @@ function workspace() {
 }
 let currentOrder;
 function display(o) {
+  if (currentOrder && o.id === currentOrder.id) {
+    const previous = currentOrder.timeline.at(-1).id;
+    const next = o.timeline.at(-1).id;
+    // A slower poll or SSE snapshot must not undo a just-confirmed transition.
+    if (next < previous) return;
+    if (
+      next === previous &&
+      Date.parse(o.rider_location?.last_seen) <
+        Date.parse(currentOrder.rider_location?.last_seen)
+    )
+      return;
+  }
   const initial = !currentOrder;
   currentOrder = o;
   const s = active,
     eta = o.eta_seconds,
     rider = o.rider_location;
-  if (closed(o) && sharing === s.rider.id) stopGPS();
+  if (closed(o) && sharing) stopGPS();
   if (closed(o) && $("#sharing")) $("#sharing").style.display = "none";
   const status =
     o.status === "READY"
@@ -707,6 +748,7 @@ function display(o) {
     rider || (page === "rider" && !closed(o) ? latest : null),
     initial || !!(rider && !map.getBounds().contains(point(rider))),
   );
+  $("#mapnote").classList.remove("paused");
   $("#mapnote").textContent = closed(o)
     ? "Delivery closed"
     : rider
@@ -717,16 +759,48 @@ function display(o) {
   draw();
 }
 async function subscribe(s, signal) {
+  function paused(message) {
+    if (signal.aborted || closed(currentOrder)) return;
+    $("#mapnote").textContent = message;
+    $("#mapnote").classList.add("paused");
+    const estimate = $("#state .estimate");
+    if (estimate) estimate.textContent = "ETA paused";
+  }
   while (!signal.aborted) {
+    if (!navigator.onLine) {
+      paused("Offline · Showing last update");
+      await new Promise((resolve) => {
+        const resume = () => {
+          window.removeEventListener("online", resume);
+          signal.removeEventListener("abort", resume);
+          resolve();
+        };
+        window.addEventListener("online", resume);
+        signal.addEventListener("abort", resume);
+      });
+      continue;
+    }
+    const connection = new AbortController();
+    const disconnect = () => connection.abort();
+    signal.addEventListener("abort", disconnect);
+    window.addEventListener("offline", disconnect);
+    // Heartbeats arrive every 12 seconds, including when nothing moves.
+    let watchdog;
+    function resetWatchdog() {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(disconnect, 20000);
+    }
     try {
+      resetWatchdog();
       const response = await fetch("/api/orders/" + s.id + "/track", {
         headers: {
           Authorization: "Bearer " + s.customer.token,
           Accept: "text/event-stream",
         },
-        signal,
+        signal: connection.signal,
       });
       if (response.status === 401 || response.status === 404) {
+        paused("Tracking session unavailable");
         toast("This order session is unavailable.");
         return;
       }
@@ -735,7 +809,8 @@ async function subscribe(s, signal) {
         reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       while (!signal.aborted) {
         const { done, value } = await reader.read();
-        if (done || signal.aborted) break;
+        if (done || signal.aborted || connection.signal.aborted) break;
+        resetWatchdog();
         buf += value;
         let blocks = buf.split("\n\n");
         buf = blocks.pop();
@@ -748,10 +823,16 @@ async function subscribe(s, signal) {
           }
         }
       }
-    } catch (e) {
-      if (!signal.aborted)
-        $("#mapnote").textContent = "Reconnecting to live tracking…";
+    } catch {
+      paused("Reconnecting to live tracking…");
+    } finally {
+      clearTimeout(watchdog);
+      signal.removeEventListener("abort", disconnect);
+      window.removeEventListener("offline", disconnect);
+      disconnect();
     }
+    if (signal.aborted || closed(currentOrder)) return;
+    if (!navigator.onLine) continue;
     await new Promise((r) => setTimeout(r, 1200));
   }
 }

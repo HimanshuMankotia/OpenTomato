@@ -230,7 +230,11 @@ def offers(id: UUID, details: bool = False, u=Depends(auth)):
             }
         return {
             "offers": c.execute(
-                """SELECT f.id AS offer_id,order_id,expires_at,distance_m,surge,batch_with,
+                """SELECT f.id AS offer_id,order_id,expires_at,distance_m,surge,
+            CASE WHEN EXISTS (SELECT FROM offers partner
+                WHERE partner.order_id=f.batch_with AND partner.rider_id=f.rider_id
+                  AND partner.state IN ('PENDING','ACCEPTED') AND partner.created_at<=f.created_at)
+                THEN f.batch_with END AS batch_with,
             json_build_object('lat',o.pickup_lat,'lng',o.pickup_lng) AS pickup
             FROM offers f JOIN orders o ON o.id=f.order_id JOIN locations l ON l.rider_id=f.rider_id
             WHERE f.rider_id=%s AND state='PENDING' AND expires_at>clock_timestamp()

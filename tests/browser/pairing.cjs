@@ -4,8 +4,9 @@ const assert = require("node:assert/strict");
 
 async function verify(browser, base, lat, lng) {
   const errors = [];
-  async function cleanPage(width) {
+  async function cleanPage(width, storageState) {
     const context = await browser.newContext({
+      storageState,
       viewport: { width, height: 900 },
       permissions: ["geolocation"],
       geolocation: { latitude: lat, longitude: lng, accuracy: 10 },
@@ -56,6 +57,14 @@ async function verify(browser, base, lat, lng) {
   assert.ok(link?.startsWith(base + "/#join/"));
   await click("#close");
   await click('nav [href="#map"]');
+  // Copy the customer session directly in memory, never to disk. Only the first
+  // viewer will disconnect, so the second can observe the missed movement.
+  const observer = await cleanPage(
+    820,
+    await customer.context().storageState(),
+  );
+  await observer.goto(base + "/#map", { waitUntil: "domcontentloaded" });
+  await observer.locator("#history .event").first().waitFor();
   await rider.goto(link, { waitUntil: "domcontentloaded" });
   assert.ok(rider.url().endsWith("/#rider"));
   await rider.locator("#gps").click();
@@ -63,20 +72,54 @@ async function verify(browser, base, lat, lng) {
   await rider.getByText("Confirm pickup").click();
   await customer.locator(".estimate").waitFor();
   await customer.getByText("The rider has your order.").waitFor();
-  await rider
-    .context()
-    .setGeolocation({
-      latitude: lat + 0.001,
-      longitude: lng + 0.001,
-      accuracy: 11,
-    });
+  await observer.getByText("The rider has your order.").waitFor();
+  await customer.context().setOffline(true);
+  await customer.getByText("Offline · Showing last update").waitFor();
+  await customer.getByText("ETA paused").waitFor();
+  // Drop one real browser upload before it reaches the API, then let the
+  // original GPS loop deliver a fresh reading without a second permission tap.
+  await rider.route(
+    "**/location",
+    (route) => route.abort("internetdisconnected"),
+    { times: 1 },
+  );
+  await rider.context().setGeolocation({
+    latitude: lat + 0.001,
+    longitude: lng + 0.001,
+    accuracy: 11,
+  });
   const formatted = [lat + 0.001, lng + 0.001]
     .map((n) => n.toFixed(5))
     .join(", ");
+  await rider
+    .locator("#gpsnote")
+    .getByText(/retrying automatically/i)
+    .waitFor();
+  await observer
+    .locator("#next")
+    .getByText(formatted, { exact: false })
+    .waitFor();
+  assert.equal(
+    await customer
+      .locator("#next")
+      .getByText(formatted, { exact: false })
+      .count(),
+    0,
+  );
+  const resumed = customer.waitForResponse(
+    (r) => r.url().endsWith("/track") && r.status() === 200,
+  );
+  await customer.context().setOffline(false);
+  await resumed;
   await customer
     .locator("#next")
     .getByText(formatted, { exact: false })
     .waitFor();
+  await customer.locator("#state .estimate").getByText(/About/).waitFor();
+  assert.deepEqual(
+    await customer.locator("#history .event").allTextContents(),
+    await observer.locator("#history .event").allTextContents(),
+  );
   assert.equal(
     await rider.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -84,10 +127,12 @@ async function verify(browser, base, lat, lng) {
     true,
   );
   console.log(
-    "Paired mobile viewport, offer, pickup and updated rider coordinates received via SSE",
+    "Paired mobile rider recovered a lost GPS upload. Two SSE viewers agreed after one reconnected.",
   );
   await rider.getByText("Confirm delivery").click();
   await customer.getByText("This delivery is closed.").waitFor();
+  await observer.getByText("This delivery is closed.").waitFor();
+  await rider.locator("#sharing").waitFor({ state: "hidden" });
   await customer.click('nav [href="#support"]');
   await click("button.tag");
   await customer.locator("#answer small").waitFor();
