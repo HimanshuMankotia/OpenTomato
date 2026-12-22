@@ -519,7 +519,7 @@ function workspace() {
      : ""
  }
  </div>
- ${page === "map" && s.customer ? '<section class="panel details" id="decision" aria-live="polite"></section>' : ""}
+ ${page === "map" || page === "rider" ? '<section class="panel details" id="decision" aria-live="polite" hidden></section>' : ""}
  <section class="panel details" id="history"><h3>Order activity</h3><p>Waiting for events…</p></section></div>
  <div class="mapbox"><div id="map"></div><span id="mapnote" role="status">Restaurant & drop-off</span></div></div>`,
   );
@@ -637,16 +637,44 @@ function workspace() {
 }
 async function showDecision(o, s) {
   const box = $("#decision");
-  if (!box) return;
-  const key = [o.timeline.at(-1).id, o.batch, o.surge, o.dispatch_status].join(
-    "-",
-  );
-  if (box.dataset.key === key) return;
-  box.dataset.key = key;
+  const notice = $("#earlier");
+  if (page === "rider" && (!o.batch || o.rider_id !== s.rider.id)) {
+    box.hidden = true;
+    delete box.dataset.key;
+    return;
+  }
+  if (!box && (!notice || !o.rider_location?.online)) return;
+  const key = [
+    o.timeline.at(-1).id,
+    o.batch,
+    o.surge,
+    o.dispatch_status,
+    o.batch && o.rider_location?.last_seen,
+    o.eta_seconds,
+  ].join("-");
+  if (box?.dataset.key === key && !notice) return;
+  if (box) box.dataset.key = key;
   try {
-    const result = await api("orders/" + o.id + "/dispatch", s.customer);
-    if (!box.isConnected || box.dataset.key !== key) return;
+    const result = await api(
+      "orders/" + o.id + "/dispatch",
+      page === "rider" ? s.rider : s.customer,
+    );
     const { zone, route, phases_seconds: times } = result;
+    if (
+      notice?.isConnected &&
+      route?.earlier_stop &&
+      route.extra_seconds != null &&
+      !$("#mapnote").classList.contains("paused")
+    ) {
+      notice.querySelector("span").textContent =
+        route.extra_seconds > 0
+          ? "Your ETA includes about " +
+            Math.ceil(route.extra_seconds / 60) +
+            " extra min."
+          : "No extra wait is estimated right now.";
+    }
+    if (!box?.isConnected || box.dataset.key !== key) return;
+    box.hidden = false;
     const rows = [];
     if (zone) {
       rows.push(["Area at search", label(zone.level)]);
@@ -660,11 +688,10 @@ async function showDecision(o, s) {
     }
     if (result.distance_m != null)
       rows.push(["Rider to pickup", result.distance_m + " m"]);
-    if (route) {
+    if (route?.saving_pct != null) {
       rows.push(["Separate trips", Math.round(route.separate_m) + " m"]);
       rows.push(["Shared route", Math.round(route.combined_m) + " m"]);
       rows.push(["Estimated saving", route.saving_pct + "%"]);
-      rows.push(["Longest extra wait", route.extra_seconds + " s"]);
     }
     for (const [phase, seconds] of Object.entries(times)) {
       if (seconds != null)
@@ -675,6 +702,9 @@ async function showDecision(o, s) {
       COMPATIBLE_BATCH: "Shared route",
       BATCH_ENDED: "Shared route ended",
       DETOUR_LIMIT: "Separate trips · delay too long",
+      FRESHNESS_LIMIT: "Separate trips · time since food was ready",
+      PROMISE_LIMIT: "Separate trips · delivery time protected",
+      UNKNOWN_TIMING: "Separate trips · missing timing evidence",
       LOW_SAVING: "Separate trips · too little distance saved",
       NOT_READY: "Separate trips · pickup in progress",
       SEPARATE_SHOPS: "Separate pickups",
@@ -693,7 +723,8 @@ async function showDecision(o, s) {
         )
         .join("");
   } catch {
-    if (box.dataset.key === key) {
+    if (box?.isConnected && box.dataset.key === key) {
+      box.hidden = false;
       delete box.dataset.key;
       box.textContent = "Dispatch details unavailable";
     }
@@ -746,7 +777,18 @@ function display(o) {
             : "This delivery is closed.";
   $("#state").innerHTML =
     `<div class="row spread"><span class="tag">${status}</span><strong>₹${o.total.toFixed(2)}</strong></div>
- <p>${info}</p>${rider ? `<div class="estimate">${icon("clock")} ${eta ? "About " + Math.ceil(eta / 60) + " min" : "ETA unavailable"}</div><p class="sm">${rider.online ? "GPS updated" : "Rider offline · Last fix"} ${clock(rider.last_seen)}${o.batch ? " · Stop " + o.stop_number + " of 2" : ""}</p>` : ""}${o.surge ? '<p class="sm">High demand · Expanded search</p>' : ""}`;
+ <p>${info}</p>${rider ? `<div class="estimate">${icon("clock")} ${eta ? "About " + Math.ceil(eta / 60) + " min" : "ETA unavailable"}</div><p class="sm">${rider.online ? "GPS updated" : "Rider offline · Last fix"} ${clock(rider.last_seen)}${o.batch && page === "rider" ? " · Stop " + o.stop_number + " of 2" : ""}</p>` : ""}${o.surge ? '<p class="sm">High demand · Expanded search</p>' : ""}`;
+  if (
+    o.batch &&
+    o.stop_number === 2 &&
+    ["customer", "map", "support"].includes(page)
+  ) {
+    $("#state").insertAdjacentHTML(
+      "beforeend",
+      `<div id="earlier" role="status">${icon("route")}<div><strong>One stop before yours</strong><span></span></div></div>`,
+    );
+  }
+  showDecision(o, s);
   const next = $("#next");
   let action = "",
     role,
@@ -786,7 +828,6 @@ function display(o) {
       true,
     );
   } else if (page === "map") {
-    showDecision(o, s);
     action = `<p class="sm">Pickup · ${addr(o.pickup)}<br>Drop-off · ${addr(o.delivery)}<br>Rider · ${rider ? addr(rider) : "No assignment"}</p>`;
   } else if (page === "customer")
     action = '<a class="btn" href="#support">Ask about this order →</a>';
@@ -836,6 +877,8 @@ async function subscribe(s, signal) {
     $("#mapnote").classList.add("paused");
     const estimate = $("#state .estimate");
     if (estimate) estimate.textContent = "ETA paused";
+    const extra = $("#earlier span");
+    if (extra) extra.textContent = "";
   }
   while (!signal.aborted) {
     if (!navigator.onLine) {

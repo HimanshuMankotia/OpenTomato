@@ -44,13 +44,17 @@ sequenceDiagram
     Q->>W: Deliver at least once
     W->>DB: Lock order, check due job, rank nearby riders
     alt Free slot
-        W->>DB: Lock rider, reserve slot, record offer
+        W->>DB: Lock rider and recheck slots
+        W->>DB: Read both PLACED and READY clocks if sharing is possible
+        W->>DB: Reserve slot and record offer
         W->>Q: Schedule check tagged with offer expiry
         W->>DB: Commit reservation
         R->>API: Poll active offers
         alt Acceptance before deadline
             R->>API: Accept offer
-            API->>DB: Lock, check DB clock, assign, remove job
+            API->>DB: Lock order, offer and rider
+            API->>DB: Recheck live fix, custody and both time budgets
+            API->>DB: Check DB clock, assign, remove job
             API-->>R: Assignment confirmed
             Q->>W: Deadline callback finds no job
         else Deadline passed
@@ -118,7 +122,9 @@ The [SQL migration](migrations/001_dispatch.sql) is authoritative. Amounts use d
 - **Early and duplicate deliveries.** Scheduled messages carry the order ID and database deadline. A pending job uses the exact expiry of its 30-second offer. An early callback for that deadline requests redelivery after the remaining database time rounded up to whole seconds. A different deadline identifies an obsolete message, even when its replacement is already due. Immediate repair signals carry only an order ID and can drain a due job even after another ping has signalled it. They never start retries for future deadlines. An accepted or cancelled order has no job.
 - **Lost deliveries.** Fresh GPS from a rider with an available slot or expired reservation wakes up to two jobs in that fleet. Releasing a slot wakes one. Jobs overdue by at least five seconds take priority, skipping locked rows. The transaction updates the deadline and publishes a replacement wakeup. Only a worker can expire the old reservation. Searches with no candidates back off from one to 30 seconds and park after 13 misses until capacity signals arrive. If the broker loses a delivery and there are no further signals, an operator can run the PostgreSQL consumer to drain due work.
 - **Capacity and surge.** Count local READY orders without live offers and subtract all reserved or occupied slots from fresh rider capacity. Skip riders cooling down for this order. At two or more waiting orders and demand above free slots, expand from 3 to 6 km. Preserve nearest eligible ordering. The latest pressure snapshot is stored on the job and copied into each offer decision. Forecasts remain advisory.
-- **Optional batches.** The worker proposes a route at reservation. The rider's second acceptance rechecks eligibility and fixes the stop order. By default, compare both shared-pickup sequences, require at least 10% estimated distance savings and cap the worst extra delay at three minutes. A second independent order may use a slot across restaurants or after pickup. Its ETA excludes time spent serving the other independent order. See [routing, configurable policies and deployment](docs/BONUS.md).
+- **Optional batches.** The worker proposes a route at reservation. The rider's second acceptance rechecks eligibility and fixes the stop order. The worker and acceptance path both read the other order with a nonblocking shared lock. Otherwise an insert referencing the other order could wait for a transaction that itself needs the rider lock. If the row is busy, the offer can use an independent slot. Independent ETAs exclude time spent serving unrelated work.
+- **Time budgets.** Both decisions use one PostgreSQL statement time for the two orders and their earliest PLACED and READY events. Each candidate must save at least 10% distance, add at most three minutes per order and leave both customers enough time under their separate freshness and delivery targets. Missing or contradictory clocks rule out a shared route. Proposal and confirmation estimates live in the existing private `offers.decision` JSON. See [policy, settings and examples](docs/BONUS.md#protecting-each-customers-time).
+- **Customer projection.** Two currently accepted offers with a confirmed plan establish the stop order. The live additional estimate is the remaining shared ETA minus the direct ETA for this customer at the same GPS fix and speed, floored at zero. Stale GPS suppresses both estimates. A closed or cancelled earlier delivery removes the notice. Customer explanations omit shared distances, savings, route arrays, identities and time budgets. The authorized support renderer uses the same snapshot and names no other customer.
 - **Admission.** [PostgreSQL token buckets](tomato/limits.py) enforce operation-specific quotas across replicas. A local semaphore limits support and reporting concurrency. Responses carry retry hints on quota or concurrency rejection. SSE charges at connection time. Internal snapshot refreshes use the authenticated identity without consuming the read quota.
 - **ETA.** Add the remaining legs, including pickup before collection and any earlier drop, then apply a 1.25 path factor. Divide by a rolling speed estimate, initialized at 22 km/h with a 2 m/s floor. Add 60 seconds per remaining handoff. These are configurable or explicit heuristics, not measured road traffic. The estimate is null without fresh assigned GPS and zero on delivery.
 - **Support.** A local multinomial Naive Bayes classifier or optional external tool selector chooses an allowlisted tool. Identity and order ID come only from the authorized request. Tools share one database snapshot and return facts. The response renderer never executes or displays generated instructions. No traffic diagnosis is available from GPS alone.

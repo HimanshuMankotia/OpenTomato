@@ -59,7 +59,8 @@ def test_parallel_acceptance_stop_privacy_and_partner_release(api):
     for current, actor, partner in ((a, u, b), (b, other, a)):
         response = details(api, current, actor)
         assert partner["id"] not in response.text and partner["customer_id"] not in response.text
-        assert response.json()["route"]["saving_pct"] == 50
+        assert set(response.json()["route"]) == {"earlier_stop", "extra_seconds"}
+        assert details(api, current, r).json()["route"]["saving_pct"] == 50
         assert response.json()["decision"] == "COMPATIBLE_BATCH"
     admin = {"token": token(uuid4(), "admin", uuid4())}
     assert status(api, admin, b, "CANCELLED").is_success

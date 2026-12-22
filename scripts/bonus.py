@@ -1,4 +1,4 @@
-"""Verify surge expansion, paired stops and HTTP rate limiting on one isolated cohort."""
+"""Verify surge, paired stops, deadlines and throttling on isolated evaluation fleets."""
 
 import argparse
 import time
@@ -18,18 +18,26 @@ def run(url, lat, lng):
         assert res.status_code == expect, (path, res.status_code, res.text[:160])
         return res.json()
 
-    group = call(
-        "eval/actors",
-        body=dict(riders=1, customers=1, restaurants=1, rider_capacity=2, near=dict(lat=lat, lng=lng)),
-    )
-    u, shop, r = (group[k][0] for k in ("customers", "restaurants", "riders"))
-    path = f"riders/{r['id']}"
+    def fleet():
+        group = call(
+            "eval/actors",
+            body=dict(
+                riders=1, customers=1, restaurants=1, rider_capacity=2, near=dict(lat=lat, lng=lng)
+            ),
+        )
+        u, shop, r = (group[k][0] for k in ("customers", "restaurants", "riders"))
+        return u, shop, r, f"riders/{r['id']}"
 
-    def ready(offset):
+    def ready(offset, prep=20):
         o = call(
             "orders",
             u,
-            dict(restaurant_id=shop["id"], delivery=dict(lat=lat + offset, lng=lng), total=31),
+            dict(
+                restaurant_id=shop["id"],
+                delivery=dict(lat=lat + offset, lng=lng),
+                total=31,
+                prep_minutes=prep,
+            ),
             str(uuid4()),
             201,
         )
@@ -52,6 +60,7 @@ def run(url, lat, lng):
             time.sleep(0.5)
         raise RuntimeError("No matching offer")
 
+    u, shop, r, path = fleet()
     call(path + "/location", r, dict(lat=lat + 0.04, lng=lng))
     a = ready(0.005)
     assert not call(path + "/offers", r)["offers"]
@@ -71,7 +80,15 @@ def run(url, lat, lng):
     views = [call("orders/" + oid, u) for oid in (a, b)]
     assert [v["stop_number"] for v in views] == [1, 2]
     assert all(v["batch"] and v["rider_id"] == r["id"] for v in views)
-    evidence = [call(f"orders/{oid}/dispatch", u) for oid in (a, b)]
+    customer_routes = [call(f"orders/{oid}/dispatch", u)["route"] for oid in (a, b)]
+    assert [route["earlier_stop"] for route in customer_routes] == [False, True]
+    assert all(set(route) == {"earlier_stop", "extra_seconds"} for route in customer_routes)
+    assert customer_routes[0]["extra_seconds"] == 0 < customer_routes[1]["extra_seconds"]
+    for oid in (a, b):
+        reply = call("support/ask", u, dict(order_id=oid, question="Where is my order?"))
+        assert ("stop before yours" in reply["answer"]) == (oid == b)
+    print("Verified private ETA deltas and confirmed earlier stop in support")
+    evidence = [call(f"orders/{oid}/dispatch", r) for oid in (a, b)]
     for d in evidence:
         assert d["decision"] == "COMPATIBLE_BATCH"
         assert d["route"]["combined_m"] < d["route"]["separate_m"]
@@ -89,7 +106,7 @@ def run(url, lat, lng):
             json=dict(order_id=a, question="Where is my order?"),
         )
         if reply.status_code == 429:
-            assert i >= 15 and int(reply.headers["Retry-After"]) > 0
+            assert i + 2 >= 15 and int(reply.headers["Retry-After"]) > 0
             assert reply.json()["error"]["code"] == "RATE_LIMITED"
             break
         assert reply.status_code == 200 and reply.json()["eta_seconds"] == 0
@@ -97,7 +114,23 @@ def run(url, lat, lng):
         raise AssertionError("No rate limit observed")
     call(f"orders/{b}/status", r, dict(status="DELIVERED"))
     assert call(f"orders/{b}", u)["status"] == "DELIVERED"
-    print(f"Passed surge, batch, support 429 on request {i + 1} and delivery during throttling")
+    print(f"Passed surge, batch, support 429 on request {i + 3} and delivery during throttling")
+    # The same-direction pair saves distance, but the first meal cannot fit
+    # the target at the default speed. No production timestamps are changed.
+    for offset, prep, reason in ((0.08, 20, "FRESHNESS_LIMIT"), (0.05, 1, "PROMISE_LIMIT")):
+        u, shop, r, path = fleet()
+        call(path + "/location", r, dict(lat=lat, lng=lng))
+        first = ready(offset, prep)
+        accept(first, False)
+        second = ready(offset / 2)
+        assert not accept(second, False)["batch"]
+        evidence = call(f"orders/{second}/dispatch", u)
+        assert evidence["route"] is None and evidence["decision"] == reason
+        assert not call("orders/" + first, u)["batch"]
+        for oid in (first, second):
+            for state in ("PICKED_UP", "DELIVERED"):
+                call(f"orders/{oid}/status", r, dict(status=state))
+        print("Passed", reason, "with both independent deliveries completed")
     api.close()
 
 

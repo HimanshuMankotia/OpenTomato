@@ -851,6 +851,25 @@ button.tag {
   align-items: center;
   gap: 8px;
 }
+#earlier {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  color: #164d3e;
+  background: #edf7f1;
+  font-size: 14px;
+}
+#earlier svg {
+  flex-shrink: 0;
+}
+#earlier span:not(:empty) {
+  display: block;
+  margin-top: 3px;
+  font-size: 13px;
+}
 .event,
 .order,
 .order span:first-child {

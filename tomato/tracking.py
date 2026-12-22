@@ -71,15 +71,24 @@ def snapshot(c, u, oid):
     if state == "READY":
         dispatch = "ASSIGNED" if o["rider_id"] else "OFFERED" if o["pending"] else "SEARCHING"
     loc, eta, method, stop = None, None, None, None
+    # Only the authorized explanation and support renderer use these fields.
+    # Keep the established order and SSE response shapes unchanged.
+    o["extra_seconds"] = None
+    o["confirmed_route"] = None
     if o["rider_id"] and state in ("READY", "PICKED_UP"):
         # Only an accepted plan can influence the ETA. A proposed link may
         # have expired, or the other delivery may already have closed.
         partner = route_partner(c, oid)
+        o["confirmed_route"] = partner and partner["plan"]
         loc = dict(lat=o["y"], lng=o["x"], last_seen=o["seen"], online=bool(o["online"]))
         origin = pickup(o)
         stops, stop = remaining(o, partner, partner and partner["plan"])
         if loc["online"]:
             eta = math.ceil(travel(length([loc, *stops]), o["speed"]) + HANDOFF * len(stops))
+            if stop:
+                solo, _ = remaining(o, None, None)
+                direct = math.ceil(travel(length([loc, *solo]), o["speed"]) + HANDOFF * len(solo))
+                o["extra_seconds"] = max(0, eta - direct)
             method = "gps_smoothed" if o["speed"] else "distance_estimate"
     if state == "DELIVERED":
         eta = 0
@@ -123,14 +132,14 @@ def explain(c, u, oid):
     looking = view["dispatch_status"] == "SEARCHING"
     decision = (offer and offer["decision"]) or {}
     zone = o["pressure"] if looking else decision.get("zone")
-    partner = route_partner(c, oid) if view["batch"] else None
-    plan = partner and partner["plan"]
-    # Report aggregate evidence only. No paired customer IDs, coordinates or route arrays.
-    metrics = (
-        {k: plan[k] for k in ("separate_m", "combined_m", "saving_pct", "extra_seconds")}
-        if plan
-        else None
-    )
+    plan = o["confirmed_route"]
+    metrics = None
+    if plan:
+        # A customer's ETA delta compares their own remaining trip from the
+        # same fix. Never serialize the other order's deadline, legs or delay.
+        metrics = dict(earlier_stop=view["stop_number"] == 2, extra_seconds=o["extra_seconds"])
+        if u.role in ("admin", "rider"):
+            metrics.update({k: plan[k] for k in ("separate_m", "combined_m", "saving_pct")})
     events = {e["event"]: e["at"] for e in view["timeline"]}
 
     def elapsed(start, end):

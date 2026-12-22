@@ -46,7 +46,7 @@ Paste the token under **Authorize** in Swagger or send `Authorization: Bearer <t
 | GET `/api/riders/{id}/offers` | Own live offers with `offer_id` and `order_id`. The UI opts into `?details=true` for deadline, pickup and route metadata |
 | POST `/api/riders/{id}/offers/{offerId}/accept` | Rider JWT. Empty body allowed. Late acceptance returns 409 |
 | GET `/api/orders/{id}` | Includes `id`, `status`, numeric `total`, payment and dispatch state, timeline, position and ETA |
-| GET `/api/orders/{id}/dispatch` | Authenticated order access. Returns the latest search evidence, phase durations and aggregate route estimates without exposing the other customer |
+| GET `/api/orders/{id}/dispatch` | Authenticated search and phase evidence. A customer sees only their own estimated extra seconds and whether there is an earlier stop. Aggregate route distances and savings require the assigned rider or admin role |
 | GET `/api/orders/{id}/track` | Customer or admin JWT. SSE events `snapshot` and `update` carry a full order view. Reconnect after 50 seconds until terminal. Example command below |
 | POST `/api/support/ask` | Pass `order_id` and `question`. Returns grounded answer, tools used, delay classification, ETA and routing mode |
 | GET `/api/ops/delays` | Admin's oldest 100 open orders with delay reasons |
@@ -68,6 +68,17 @@ Use Python 3.13, [uv](https://docs.astral.sh/uv/) and an empty PostgreSQL 17+ da
 3. For separate services, run `uv run python -m scripts.migrate` once, then `uv run uvicorn app:app` and `uv run python -m tomato.dispatch` in separate terminals.
 
 For Vercel, connect the repository using the FastAPI preset and a pooled Neon connection as `DATABASE_URL`. Apply migrations with a direct connection before deploying. Set production secrets and the evaluation flag on the project. The private subscriber in `pyproject.toml` consumes the `opentomato-dispatch` topic using the deployment identity. Static assets live under `public/`. No open web worker endpoint or in-memory shared state is required.
+
+### Delivery time settings
+
+The worker checks both orders when it proposes a shared trip and again when the rider accepts. Each projected arrival must leave at least `BATCH_SLACK_SECONDS` (60) before both targets below. All three settings are configurable in [the environment template](.env.example).
+
+| Simulation target | How the worker calculates it |
+| --- | --- |
+| Freshness | Recorded READY time plus `BATCH_FRESHNESS_SECONDS` (1,800 seconds) |
+| Individual delivery promise | Recorded PLACED time plus that order's `prep_minutes` and `BATCH_DELIVERY_SECONDS` (1,200 seconds) |
+
+These are simulated quality targets. They provide no food safety certification or guaranteed arrival. An order that cannot share a trip still qualifies for an independent slot. See [the policy and an example](docs/BONUS.md#protecting-each-customers-time).
 
 ## Reproduce the checks
 
@@ -97,6 +108,7 @@ For a browser check, use Node 22+ and the [Playwright test](tests/browser/pairin
 npm ci
 npx playwright install chromium
 npm test -- http://127.0.0.1:8000 12.971 77.594
+node earlier.cjs http://127.0.0.1:8000 12.971 77.594
 ```
 
 ## Feature status
@@ -109,7 +121,7 @@ npm test -- http://127.0.0.1:8000 12.971 77.594
 | M6 | Signed mock payment, timestamp check, amount matching and replay protection implemented |
 | M7 | Local intent model and authorized tool calls live. Optional Vercel AI Gateway integration requires account activation |
 | G1–G2 | PostgreSQL contention tests, CI, signed walkthrough and paced simulator included |
-| Bonus | [Batching, surge and rate limits](docs/BONUS.md). Two independent slots, route savings and delay guards, local pressure, advisory forecast, atomic quotas and retry hints |
+| Bonus | [Batching, surge and rate limits](docs/BONUS.md). Two independent slots, per-order time budgets, route savings and delay guards, local pressure, advisory forecast, atomic quotas and retry hints |
 | UI | Customer, restaurant, rider, dispatch and support views. Browser GPS tested with controlled positions. Physical movement and OS permission behavior still need device verification |
 
 ## Measurements and limits
@@ -131,6 +143,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 22, 2026 | Codex traced early and missing callbacks, added deadline checks and recovery on rider activity, and tested process death and concurrent retries with isolated PostgreSQL. | [Dispatch worker](tomato/dispatch.py), [fault tests](tests/test_delivery.py) and [measurements](docs/TEST_RESULTS.md) |
 | Dec 23, 2026 | Codex investigated the capacity audit, separated independent orders from route pairing, hardened queue and tracking recovery, added key checks and tested two concurrent viewers with a paired rider. | [Capacity exercise](scripts/capacity.py), [browser test](tests/browser/pairing.cjs) and [results](docs/TEST_RESULTS.md) |
 | Dec 23, 2026 | Codex reviewed company engineering reports, implemented the bonus policies and Dispatch explanation, and compared them using isolated tests and a seeded route experiment. | [Design](docs/BONUS.md), [route lab](scripts/route_lab.py) and [results](docs/TEST_RESULTS.md) |
+| Dec 23, 2026 | Codex implemented two order-specific time checks, scoped route details to the viewer, added customer tracking and support tests, and traced a reservation deadlock to the proposed partner reference. | [Decision tests](tests/test_deadlines.py), [browser exercise](tests/browser/earlier.cjs) and [measurements](docs/TEST_RESULTS.md) |
 
 `AI_MODEL=local` uses a small English multinomial Naive Bayes model. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. No model can supply order IDs or write statuses. The response is rendered from authenticated data. Unconfirmed delay causes return UNKNOWN. To opt into a gateway model, configure a tool-capable model ID and an authorized gateway account. Only the question and tool definitions leave the app in that mode. Avoid personal details in questions.
 

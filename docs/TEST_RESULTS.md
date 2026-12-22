@@ -2,6 +2,31 @@
 
 The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
 
+## December 23, 2026 · Per-order delivery budgets
+
+The [time and custody suite](../tests/test_deadlines.py) and existing regressions passed locally with PostgreSQL 19. All 65 tests passed in 14.89 seconds. The [planner checks](../tests/test_routing.py) cover each meal at the reserve boundary, a missing clock and a feasible reversed stop order. Integration checks change PLACED and READY timestamps only in an isolated database. They verify independent acceptance when one meal has too little time, including when the time budget changes after the offer.
+
+### Same local workload before and after
+
+Each [simulator](../scripts/simulate.py) run used a fresh local PostgreSQL 19 database, four workers, one kitchen, 100 moving riders and 300 orders over 120 seconds. Each rider held both accepted orders through the final checks. The database was queried independently for occupancy and assignments.
+
+| Observation | Baseline `f80352e` | First timing trial | After the lock fix |
+| --- | ---: | ---: | ---: |
+| Database intake span | 119.585 s | 119.591 s | 119.593 s |
+| Through last READY response | 119.65 s | 119.65 s | 119.66 s |
+| Distinct assignments / waiting | 200 / 100 | 200 / 100 | 200 / 100 |
+| Maximum rider load / shared pairs | 2 / 100 | 2 / 100 | 2 / 100 |
+| GPS writes | 2,432 | 2,433 | 2,434 |
+| GPS request p95 | 47 ms | 44 ms | 66 ms |
+| READY request to acceptance p95 | 1,052 ms | 1,070 ms | 1,075 ms |
+| Client retries | 0 | 2 | 0 |
+
+The timing trial exposed two PostgreSQL deadlocks. An acceptance held its order while waiting for a rider. A worker held that rider while referencing the same order through the proposed partner foreign key. Retries recovered both requests. The worker now skips a locked partner before writing that link. A regression holds the first order lock and checks that a second reservation still succeeds with a 500 ms lock timeout. The final trial showed no retries. It measured slightly higher latency than the baseline. One run per revision does not establish a general performance trend or a production throughput guarantee.
+
+### Customer disclosure
+
+The [two-customer mobile check](../tests/browser/earlier.cjs) used real API orders and separate browser contexts, each with only its own customer credentials. The later customer saw one extra minute in tracking and the earlier stop in support. The first customer saw no earlier-stop notice. After the first delivery, the second view cleared its notice through SSE. The [paired rider regression](../tests/browser/pairing.cjs) also passed after a viewer disconnect and a lost GPS upload. These tests use synthetic coordinates. Physical GPS behavior remains unverified.
+
 ## December 23, 2026 · Dispatch policies
 
 The [integrated suite](../tests/test_bonus.py) passed 47 tests on isolated PostgreSQL 19 in 15.47 s. Coverage includes 100 compatible and 100 opposing destination pairs, the three-minute delay bound, two-pickup planning under an explicit switch, radius limits, concurrent acceptance, cancellation, ownership, replenishment and GPS quota isolation. With the optional-work permit held, support returned 503 with a retry hint while the payment, acceptance and delivery flow still succeeded. The three-context browser test also verified the Dispatch panel after pairing and before interrupting connectivity.

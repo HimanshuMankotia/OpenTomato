@@ -64,6 +64,28 @@ def release(c, o):
         wake_waiters(c, o["fleet"], 1)
 
 
+def evaluate_live(c, first, second, rider):
+    # One database clock for both meals. Never restart a budget on retries,
+    # worker redeployment, assignment, or acceptance by the second rider tap.
+    rows = c.execute(
+        """SELECT order_id,
+            extract(epoch FROM statement_timestamp() - (min(at) FILTER (WHERE event='READY'))) AS ready_age_seconds,
+            extract(epoch FROM statement_timestamp() - (min(at) FILTER (WHERE event='PLACED'))) AS placed_age_seconds
+        FROM events WHERE order_id IN (%s, %s) AND event IN ('PLACED','READY') GROUP BY order_id""",
+        (first["id"], second["id"]),
+    ).fetchall()
+    ages = {row["order_id"]: row for row in rows}
+
+    def timed(order):
+        row = ages.get(order["id"], {})
+        return order | {
+            key: float(row[key]) if row.get(key) is not None else None
+            for key in ("ready_age_seconds", "placed_age_seconds")
+        }
+
+    return evaluate(timed(first), timed(second), rider)
+
+
 def accept(c, uid, offer_id):
     ref = one(c, "SELECT order_id FROM offers WHERE id=%s AND rider_id=%s", offer_id, uid)
     require(ref, 404, "OFFER_NOT_FOUND", "No such offer for this rider.")
@@ -92,7 +114,7 @@ def accept(c, uid, offer_id):
         )
         if other:
             fix = one(c, "SELECT lat,lng,speed FROM locations WHERE rider_id=%s", uid)
-            plan, reason = evaluate(other, o, fix)
+            plan, reason = evaluate_live(c, other, o, fix)
             if plan:
                 partner = other["id"]
     decision = (f["decision"] or {}) | dict(route=plan, reason=reason)
@@ -154,7 +176,8 @@ def choose(c, o):
             continue
         slot = one(
             c,
-            """SELECT s.slot,l.lat,l.lng,l.speed,earth_distance(ll_to_earth(l.lat,l.lng),ll_to_earth(%s,%s)) AS metres FROM slots s JOIN locations l USING(rider_id)
+            """SELECT s.slot,l.lat,l.lng,l.speed,count(*) OVER () AS free_before,
+            earth_distance(ll_to_earth(l.lat,l.lng),ll_to_earth(%s,%s)) AS metres FROM slots s JOIN locations l USING(rider_id)
             WHERE s.rider_id=%s AND l.seen>clock_timestamp()-interval '60 seconds'
             AND earth_distance(ll_to_earth(l.lat,l.lng),ll_to_earth(%s,%s))<=%s
             AND NOT EXISTS (SELECT FROM offers f WHERE f.rider_id=s.rider_id AND f.slot=s.slot
@@ -168,17 +191,29 @@ def choose(c, o):
         )
         if not slot:
             continue
-        active = c.execute(
-            """SELECT o.* FROM offers f JOIN orders o ON o.id=f.order_id
-             WHERE f.rider_id=%s AND f.state IN ('PENDING','ACCEPTED')""",
-            (uid,),
-        ).fetchall()
-        plan, reason = None, "SINGLE" if not active else "INDEPENDENT"
-        if r["capacity"] == 2 and len(active) == 1:
-            plan, reason = evaluate(active[0], o, slot)
+        partner, plan = None, None
+        reason = "SINGLE" if slot["free_before"] == r["capacity"] else "INDEPENDENT"
+        if r["capacity"] == 2 and slot["free_before"] == 1:
+            # The batch_with foreign key takes a lock on the other order.
+            # Never wait for it while holding the rider lock: an acceptance
+            # can own that order and be waiting for this very rider.
+            other = one(
+                c,
+                """SELECT o.* FROM offers f JOIN orders o ON o.id=f.order_id
+                WHERE f.rider_id=%s AND (f.state='ACCEPTED' OR
+                  (f.state='PENDING' AND f.expires_at>clock_timestamp()))
+                FOR SHARE OF o SKIP LOCKED""",
+                uid,
+            )
+            if other:
+                plan, reason = evaluate_live(c, other, o, slot)
+                if plan:
+                    partner = other["id"]
+            else:
+                reason = "PARTNER_UNAVAILABLE"
         # An offer can suggest a route. Only acceptance can establish a link.
         decision = dict(
-            zone=zone, free_before=r["capacity"] - len(active), proposed=plan, proposal_reason=reason
+            zone=zone, free_before=slot["free_before"], proposed=plan, proposal_reason=reason
         )
         offer = one(
             c,
@@ -190,7 +225,7 @@ def choose(c, o):
             round(slot["metres"]),
             surge,
             Jsonb(decision),
-            active[0]["id"] if plan else None,
+            partner,
         )
         return offer["expires_at"], zone
     return None, zone

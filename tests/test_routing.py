@@ -64,6 +64,44 @@ def test_multiple_pickups_and_remaining_route():
     assert evaluate(a, b | {"pickup_lng": 0.02}, shop, enabled)[1] == "PICKUPS_TOO_FAR"
 
 
+@pytest.mark.parametrize("member", [0, 1])
+@pytest.mark.parametrize(
+    "key,reason", [("freshness_seconds", "FRESHNESS_LIMIT"), ("promise_seconds", "PROMISE_LIMIT")]
+)
+def test_either_member_can_exhaust_the_last_second_of_slack(member, key, reason):
+    pair = [order("near", 0.01), order("far", 0.02)]
+    plan, _ = evaluate(*pair, shop, policy)
+    victim = pair[member]
+    eta = plan["timing"][victim["id"]]["eta_seconds"]
+    # At this separation, reversing the drops cannot satisfy the detour cap.
+    victim[key] = eta + policy.slack_seconds + 5
+    victim.update(ready_age_seconds=5, placed_age_seconds=5)
+    assert evaluate(*pair, shop, policy)[0]
+    victim.update(ready_age_seconds=5.01, placed_age_seconds=5.01)
+    for sequence in (pair, pair[::-1]):
+        assert evaluate(*sequence, shop, policy) == (None, reason)
+
+
+def test_preparation_promise_is_individual_and_clock_is_required_on_live_input():
+    a = order("a", 0.01) | dict(ready_age_seconds=5, placed_age_seconds=1150, prep_minutes=1)
+    b = order("b", 0.02)
+    assert evaluate(a, b, shop, policy)[1] == "PROMISE_LIMIT"
+    assert evaluate(a | {"prep_minutes": 20}, b, shop, policy)[0]
+    assert evaluate(a | {"ready_age_seconds": None}, b, shop, policy)[1] == "UNKNOWN_TIMING"
+    assert evaluate(a | {"placed_age_seconds": 2}, b, shop, policy)[1] == "UNKNOWN_TIMING"
+
+
+def test_time_pressure_can_reverse_the_shortest_sequence():
+    a, b = order("near", 0.010), order("far", 0.011)
+    plan, _ = evaluate(a, b, shop, policy)
+    assert plan["drops"] == ["near", "far"]
+    b["promise_seconds"] = plan["timing"]["far"]["eta_seconds"] + policy.slack_seconds - 1
+    safer, _ = evaluate(a, b, shop, policy)
+    assert safer["drops"] == ["far", "near"]
+    assert safer["timing"]["far"]["extra_seconds"] == 0
+    assert all(t["promise_slack_seconds"] >= policy.slack_seconds for t in safer["timing"].values())
+
+
 @pytest.mark.parametrize(
     "n,free,level,expanded",
     [

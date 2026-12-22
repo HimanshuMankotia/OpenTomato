@@ -175,6 +175,15 @@ def answer(user, oid, question):
     }
     parts = [words[status]]
     loc = facts["get_rider_location"]
+    if s["batch"] and s["stop_number"] == 2:
+        parts.append("Your rider has one scheduled stop before yours.")
+        extra = context.record["extra_seconds"]
+        if extra is not None:
+            parts.append(
+                f"Your ETA includes about {(extra + 59) // 60} extra min for this route."
+                if extra
+                else "The current estimate includes no extra wait."
+            )
     if selected == "get_rider_location":
         parts.append(
             f"Last rider fix at {loc['lat']:.5f}, {loc['lng']:.5f}."
