@@ -15,7 +15,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from tomato import dispatch, orders, support, tracking
-from tomato.core import EVAL, HOSTED, Error, auth, client_ip, db, limit, one, require
+from tomato.core import EVAL, HOSTED, Error, auth, client_ip, db, one, require
+from tomato.limits import limit, optional_work
 from tomato.models import (
     Actors,
     Ask,
@@ -66,7 +67,10 @@ async def trace(req: Request, call_next):
 
 @app.exception_handler(Error)
 async def domain_error(req, exc):
-    return failure(req, exc.status, exc.code, exc.message)
+    res = failure(req, exc.status, exc.code, exc.message)
+    if exc.retry_after:
+        res.headers["Retry-After"] = str(exc.retry_after)
+    return res
 
 
 @app.exception_handler(HTTPException)
@@ -90,8 +94,8 @@ def health():
 def create_actors(body: Actors, req: Request):
     """Provision an isolated fleet. Riders become available on their first GPS ping."""
     require(EVAL, 404, "DISABLED", "Evaluation is disabled.")
+    limit("eval", client_ip(req))
     with db() as c:
-        limit(c, "eval:" + client_ip(req), 60)
         return orders.actors(c, body)
 
 
@@ -109,8 +113,8 @@ def create(
     u=Depends(auth),
 ):
     require(key.strip(), 422, "INVALID_KEY", "A non-blank idempotency key is required.")
+    limit("order", str(u.id))
     with db() as c:
-        limit(c, "order:" + str(u.id), 500)
         oid, new = orders.create(c, u, body, key)
         if not new:
             response.status_code = 200
@@ -119,6 +123,7 @@ def create(
 
 @app.post("/api/orders/{id}/status", tags=["Orders"], response_model=OrderView)
 def change(id: UUID, body: Update, u=Depends(auth)):
+    limit("status", u.id)
     with db() as c:
         orders.transition(c, u, id, body.status)
         return tracking.snapshot(c, u, id)[0]
@@ -126,13 +131,27 @@ def change(id: UUID, body: Update, u=Depends(auth)):
 
 @app.get("/api/orders/{id}", tags=["Orders"], response_model=OrderView)
 def get(id: UUID, u=Depends(auth)):
+    limit("details", u.id)
+    return read_order(id, u)
+
+
+def read_order(id, u):
     with db() as c:
         return tracking.snapshot(c, u, id)[0]
+
+
+@app.get("/api/orders/{id}/dispatch", tags=["Operations"])
+def explain(id: UUID, u=Depends(auth)):
+    """Decision at last search or offer, plus current shared route and actual phase times."""
+    limit("details", u.id)
+    with db() as c:
+        return tracking.explain(c, u, id)
 
 
 @app.get("/api/orders", tags=["Orders"])
 def listing(u=Depends(auth)):
     """Last 100 orders visible to the calling actor."""
+    limit("details", u.id)
     with db() as c:
         return {
             "orders": c.execute(
@@ -184,6 +203,7 @@ def checkout(id: UUID, u=Depends(auth)):
 
     require(EVAL, 404, "DISABLED", "Evaluation is disabled.")
     u.check("customer")
+    limit("order", u.id)
     with db() as c:
         o, _ = tracking.snapshot(c, u, id)
         raw = json.dumps(
@@ -208,8 +228,8 @@ def rider(u, id):
 @app.post("/api/riders/{id}/location", tags=["Riders"])
 def location(id: UUID, body: Ping, u=Depends(auth)):
     rider(u, id)
+    limit("gps", str(id))
     with db() as c:
-        limit(c, "gps:" + str(id), 120)
         return tracking.ping(c, u, body)
 
 
@@ -217,6 +237,7 @@ def location(id: UUID, body: Ping, u=Depends(auth)):
 def offers(id: UUID, details: bool = False, u=Depends(auth)):
     """Default evaluation contract. Request details for pickup, expiry, distance and batching."""
     rider(u, id)
+    limit("offers", u.id)
     with db() as c:
         if not details:
             return {
@@ -231,9 +252,10 @@ def offers(id: UUID, details: bool = False, u=Depends(auth)):
         return {
             "offers": c.execute(
                 """SELECT f.id AS offer_id,order_id,expires_at,distance_m,surge,
-            CASE WHEN EXISTS (SELECT FROM offers partner
+            CASE WHEN EXISTS (SELECT FROM offers partner JOIN orders po ON po.id=partner.order_id
                 WHERE partner.order_id=f.batch_with AND partner.rider_id=f.rider_id
-                  AND partner.state IN ('PENDING','ACCEPTED') AND partner.created_at<=f.created_at)
+                  AND po.status='READY' AND partner.created_at<=f.created_at
+                  AND (partner.state='ACCEPTED' OR (partner.state='PENDING' AND partner.expires_at>clock_timestamp())))
                 THEN f.batch_with END AS batch_with,
             json_build_object('lat',o.pickup_lat,'lng',o.pickup_lng) AS pickup
             FROM offers f JOIN orders o ON o.id=f.order_id JOIN locations l ON l.rider_id=f.rider_id
@@ -247,6 +269,7 @@ def offers(id: UUID, details: bool = False, u=Depends(auth)):
 @app.post("/api/riders/{id}/offers/{offerId}/accept", tags=["Riders"], response_model=OrderView)
 def accept(id: UUID, offerId: UUID, u=Depends(auth)):
     rider(u, id)
+    limit("accept", u.id)
     with db() as c:
         oid = dispatch.accept(c, id, offerId)
         return tracking.snapshot(c, u, oid)[0]
@@ -261,7 +284,8 @@ def accept(id: UUID, offerId: UUID, u=Depends(auth)):
 async def track(id: UUID, req: Request, u=Depends(auth)):
     """Bearer-authenticated SSE. Every connection starts with a full snapshot including history."""
     u.check("customer", "admin")
-    first = await run_in_threadpool(get, id, u)
+    await run_in_threadpool(limit, "track", u.id)
+    first = await run_in_threadpool(read_order, id, u)
 
     async def stream():
         current = first
@@ -280,7 +304,7 @@ async def track(id: UUID, req: Request, u=Depends(auth)):
             if current["status"] in ("DELIVERED", "CANCELLED") or await req.is_disconnected():
                 return
             await asyncio.sleep(0.8)
-            current = await run_in_threadpool(get, id, u)
+            current = await run_in_threadpool(read_order, id, u)
 
     return StreamingResponse(
         stream(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"}
@@ -290,16 +314,18 @@ async def track(id: UUID, req: Request, u=Depends(auth)):
 @app.post("/api/support/ask", tags=["Support"], response_model=SupportReply)
 def ask(body: Ask, u=Depends(auth)):
     u.check("customer", "admin")
-    with db() as c:
-        limit(c, "support:" + str(u.id), 15)
-        tracking.snapshot(c, u, body.order_id)
-    return support.answer(u, body.order_id, body.question)
+    with optional_work():
+        limit("support", u.id)
+        with db() as c:
+            tracking.snapshot(c, u, body.order_id)
+        return support.answer(u, body.order_id, body.question)
 
 
 @app.get("/api/ops/delays", tags=["Operations"])
 def delays(u=Depends(auth)):
     u.check("admin")
-    with db() as c:
+    limit("analytics", u.id)
+    with optional_work(), db() as c:
         result = []
         for row in c.execute(
             "SELECT id FROM orders WHERE status NOT IN ('DELIVERED','CANCELLED') ORDER BY created_at LIMIT 100"

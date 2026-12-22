@@ -49,7 +49,8 @@ def event(c, oid, kind):
 
 
 class Error(Exception):
-    def __init__(self, status, code, message):
+    def __init__(self, status, code, message, *, retry_after=None):
+        self.retry_after = retry_after
         self.status, self.code, self.message = status, code, message
 
 
@@ -107,19 +108,6 @@ def auth(credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(a
         return u
     except (jwt.InvalidTokenError, ValueError, KeyError):
         raise Error(401, "UNAUTHORIZED", "Supply a valid, unexpired bearer token.")
-
-
-def limit(c, key, maximum):
-    row = one(
-        c,
-        """INSERT INTO rate_windows VALUES(%s,now(),1)
-        ON CONFLICT(bucket) DO UPDATE SET
-        hits=CASE WHEN rate_windows.start_at<=now()-interval '1 minute' THEN 1 ELSE rate_windows.hits+1 END,
-        start_at=CASE WHEN rate_windows.start_at<=now()-interval '1 minute' THEN now() ELSE rate_windows.start_at END
-        RETURNING hits""",
-        key,
-    )
-    require(row["hits"] <= maximum, 429, "RATE_LIMITED", "Too many requests. Retry in a minute.")
 
 
 def client_ip(req: Request):

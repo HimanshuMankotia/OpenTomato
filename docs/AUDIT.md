@@ -14,9 +14,9 @@ Baseline on December 21, 2026. Repeat on December 26 against the latest deployed
 | 91–100 · Engineering | 10 | [CI](https://github.com/HimanshuMankotia/OpenTomato/actions), migration, simulator, deployed [application](https://opentomato.vercel.app), [README](../README.md) and [architecture](../ARCHITECTURE.md) | Genuine five-day history remains in progress |
 | G1 | Good to have | [Concurrency integration suite](../tests/test_delivery.py) verifies same-order and last-slot races, worker death, lost callbacks and duplicate retries in PostgreSQL | Isolated DB required. Queue faults are injected locally |
 | G2 | Good to have | [Simulator](../scripts/simulate.py) defaults to 200 orders, 100 moving riders. Full run used 300 | Synthetic motion is test-only |
-| Batching | Shared +30 | [Pairing logic](../tomato/geo.py), two-stop order view and 100 paired second orders on hosted data. [Independent slots](../scripts/capacity.py) keep unrelated orders separate | Shared pickup and bounded estimated detour for a linked route |
-| Surge | Shared +30 | [Hosted bonus walkthrough](TEST_RESULTS.md) verified a rider at 4,453 m was excluded until local demand increased | Demand pressure expands radius, never changes fees |
-| Rate limits | Shared +30 | [Hosted support check](TEST_RESULTS.md) verified 15 successful responses and HTTP 429 on request 16 | Per-identity fixed windows. Provisioning also limited by client address |
+| Batching | Shared +30 | [Pairing logic](../tomato/routing.py), two-stop order view and 100 paired second orders on hosted data. [Independent slots](../scripts/capacity.py) keep unrelated orders separate | Shared pickup and bounded estimated detour for a linked route |
+| Surge | Shared +30 | [Hosted bonus walkthrough](TEST_RESULTS.md) verified a rider at 4,453 m was excluded until local demand increased | [Local demand and free slots](../tomato/pressure.py) control radius. The forecast is advisory |
+| Rate limits | Shared +30 | [Hosted support check](TEST_RESULTS.md) verified 15 successful responses and HTTP 429 on request 16 | [Shared token buckets](../tomato/limits.py), concurrency caps for support and analytics, Retry-After and per-address provisioning |
 
 ## Exact contract
 

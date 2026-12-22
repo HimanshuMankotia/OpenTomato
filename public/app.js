@@ -87,6 +87,7 @@ async function api(path, actor, body, headers = {}, signal) {
       out?.error?.message || `Service unavailable (${res.status})`,
     );
     error.status = res.status;
+    error.retryMs = Number(res.headers.get("Retry-After")) * 1000 || 0;
     throw error;
   }
   return out;
@@ -404,6 +405,7 @@ async function shareGPS() {
   async function poll() {
     if (sharing !== session) return;
     const started = performance.now();
+    let retryMs = 0;
     try {
       const fix = await locate();
       if (sharing !== session) return;
@@ -411,11 +413,13 @@ async function shareGPS() {
     } catch (e) {
       if (sharing !== session) return;
       if (
+        e.status === 429 ||
         e.retryFix ||
         e instanceof TypeError ||
         e.name === "TimeoutError" ||
         e.status >= 500
       ) {
+        retryMs = e.retryMs || 0;
         gpsInfo = "Location update interrupted. Retrying automatically…";
       } else {
         stopGPS();
@@ -427,7 +431,7 @@ async function shareGPS() {
       if (sharing === session)
         gpsTimer = setTimeout(
           poll,
-          Math.max(250, 5000 - (performance.now() - started)),
+          Math.max(250, retryMs, 5000 - (performance.now() - started)),
         );
     }
   }
@@ -515,6 +519,7 @@ function workspace() {
      : ""
  }
  </div>
+ ${page === "map" && s.customer ? '<section class="panel details" id="decision" aria-live="polite"></section>' : ""}
  <section class="panel details" id="history"><h3>Order activity</h3><p>Waiting for events…</p></section></div>
  <div class="mapbox"><div id="map"></div><span id="mapnote" role="status">Restaurant & drop-off</span></div></div>`,
   );
@@ -630,6 +635,70 @@ function workspace() {
   }
   if (s.customer) subscribe(s, controller.signal);
 }
+async function showDecision(o, s) {
+  const box = $("#decision");
+  if (!box) return;
+  const key = [o.timeline.at(-1).id, o.batch, o.surge, o.dispatch_status].join(
+    "-",
+  );
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  try {
+    const result = await api("orders/" + o.id + "/dispatch", s.customer);
+    if (!box.isConnected || box.dataset.key !== key) return;
+    const { zone, route, phases_seconds: times } = result;
+    const rows = [];
+    if (zone) {
+      rows.push(["Area at search", label(zone.level)]);
+      rows.push([
+        "Waiting / free slots",
+        zone.waiting + " / " + zone.free_slots,
+      ]);
+      rows.push(["Search radius", (zone.radius_m / 1000).toFixed(1) + " km"]);
+      if (zone.forecast)
+        rows.push(["Next 5 min · forecast", zone.forecast.next_5m + " orders"]);
+    }
+    if (result.distance_m != null)
+      rows.push(["Rider to pickup", result.distance_m + " m"]);
+    if (route) {
+      rows.push(["Separate trips", Math.round(route.separate_m) + " m"]);
+      rows.push(["Shared route", Math.round(route.combined_m) + " m"]);
+      rows.push(["Estimated saving", route.saving_pct + "%"]);
+      rows.push(["Longest extra wait", route.extra_seconds + " s"]);
+    }
+    for (const [phase, seconds] of Object.entries(times)) {
+      if (seconds != null)
+        rows.push([label(phase) + " time", seconds.toFixed(1) + " s"]);
+    }
+    const reasons = {
+      SINGLE: "Individual delivery",
+      COMPATIBLE_BATCH: "Shared route",
+      BATCH_ENDED: "Shared route ended",
+      DETOUR_LIMIT: "Separate trips · delay too long",
+      LOW_SAVING: "Separate trips · too little distance saved",
+      NOT_READY: "Separate trips · pickup in progress",
+      SEPARATE_SHOPS: "Separate pickups",
+      NO_SAVING: "Separate trips · no saving",
+      OFFERED: "Awaiting rider",
+      NOT_STARTED: "Search starts when food is ready",
+    };
+    box.innerHTML =
+      "<h3>Dispatch decision</h3><p>" +
+      esc(reasons[result.decision] || label(result.decision)) +
+      "</p>" +
+      rows
+        .map(
+          ([k, v]) =>
+            `<div class="row spread sm"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`,
+        )
+        .join("");
+  } catch {
+    if (box.dataset.key === key) {
+      delete box.dataset.key;
+      box.textContent = "Dispatch details unavailable";
+    }
+  }
+}
 let currentOrder;
 function display(o) {
   if (currentOrder && o.id === currentOrder.id) {
@@ -717,6 +786,7 @@ function display(o) {
       true,
     );
   } else if (page === "map") {
+    showDecision(o, s);
     action = `<p class="sm">Pickup · ${addr(o.pickup)}<br>Drop-off · ${addr(o.delivery)}<br>Rider · ${rider ? addr(rider) : "No assignment"}</p>`;
   } else if (page === "customer")
     action = '<a class="btn" href="#support">Ask about this order →</a>';
@@ -759,6 +829,7 @@ function display(o) {
   draw();
 }
 async function subscribe(s, signal) {
+  let failures = 0;
   function paused(message) {
     if (signal.aborted || closed(currentOrder)) return;
     $("#mapnote").textContent = message;
@@ -785,7 +856,8 @@ async function subscribe(s, signal) {
     signal.addEventListener("abort", disconnect);
     window.addEventListener("offline", disconnect);
     // Heartbeats arrive every 12 seconds, including when nothing moves.
-    let watchdog;
+    let watchdog,
+      retryMs = 0;
     function resetWatchdog() {
       clearTimeout(watchdog);
       watchdog = setTimeout(disconnect, 20000);
@@ -804,13 +876,17 @@ async function subscribe(s, signal) {
         toast("This order session is unavailable.");
         return;
       }
-      if (!response.ok) throw Error();
+      if (!response.ok) {
+        retryMs = Number(response.headers.get("Retry-After")) * 1000 || 0;
+        throw Error();
+      }
       let buf = "",
         reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       while (!signal.aborted) {
         const { done, value } = await reader.read();
         if (done || signal.aborted || connection.signal.aborted) break;
         resetWatchdog();
+        failures = 0;
         buf += value;
         let blocks = buf.split("\n\n");
         buf = blocks.pop();
@@ -824,6 +900,7 @@ async function subscribe(s, signal) {
         }
       }
     } catch {
+      failures = Math.min(failures + 1, 5);
       paused("Reconnecting to live tracking…");
     } finally {
       clearTimeout(watchdog);
@@ -833,7 +910,8 @@ async function subscribe(s, signal) {
     }
     if (signal.aborted || closed(currentOrder)) return;
     if (!navigator.onLine) continue;
-    await new Promise((r) => setTimeout(r, 1200));
+    const jitter = Math.random() * Math.min(15000, 500 * 2 ** failures);
+    await new Promise((r) => setTimeout(r, Math.max(500, retryMs) + jitter));
   }
 }
 async function route() {

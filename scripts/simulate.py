@@ -6,6 +6,7 @@ import hmac
 import json
 import math
 import os
+import random
 import statistics
 import time
 from collections import Counter
@@ -47,7 +48,15 @@ async def run(args):
                             view = await call("orders/" + oid, shop_for[oid])
                             if view["payment_status"] == "SUCCEEDED":
                                 return view
-                        if res.status in (502, 503, 504):
+                        if res.status in (429, 503) and "Retry-After" in res.headers:
+                            # A time-sensitive offer can expire while we sleep.
+                            if attempt < 3 and not path.endswith("/accept") and path != "eval/actors":
+                                wait = int(res.headers["Retry-After"])
+                                retries[str(res.status)] += 1
+                                res.release()
+                                await asyncio.sleep(wait + random.uniform(0, 0.25 * 2**attempt))
+                                continue
+                        elif res.status in (502, 503, 504):
                             raise aiohttp.ServerDisconnectedError(f"upstream {res.status}")
                         if res.status >= 400:
                             raise RuntimeError(
@@ -63,7 +72,7 @@ async def run(args):
                     if attempt == 3 or path == "eval/actors":
                         raise
                     retries[type(exc).__name__] += 1
-                    await asyncio.sleep(0.25 * 2**attempt)
+                    await asyncio.sleep(random.uniform(0, 0.25 * 2**attempt))
 
         people = await call(
             "eval/actors",

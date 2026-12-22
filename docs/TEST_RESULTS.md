@@ -2,7 +2,30 @@
 
 The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
 
+## December 23, 2026 · Dispatch policies
+
+The [integrated suite](../tests/test_bonus.py) passed 47 tests on isolated PostgreSQL 19 in 15.47 s. Coverage includes 100 compatible and 100 opposing destination pairs, the three-minute delay bound, two-pickup planning under an explicit switch, radius limits, concurrent acceptance, cancellation, ownership, replenishment and GPS quota isolation. With the optional-work permit held, support returned 503 with a retry hint while the payment, acceptance and delivery flow still succeeded. The three-context browser test also verified the Dispatch panel after pairing and before interrupting connectivity.
+
+The local [bonus exercise](../scripts/bonus.py) recorded two waiting orders and zero free local slots. The search expanded to 6 km, reached a rider at 4,453 m and later selected the rider at 111 m. The shared delivery estimate was 889.56 m versus 1,445.54 m separately, a 38.46% reduction with 60 s of extra wait. Support returned 429 with Retry-After on request 16. Delivery then succeeded.
+
+During development, a separate local HTTP run submitted 300 orders in 119.66 s with 100 moving riders, 2,434 GPS writes, 200 distinct assignments, maximum load two and 100 still searching. The GPS p95 was 116 ms and READY-to-accept p95 was 1,102 ms. One disconnected request was retried. No duplicate assignment or capacity violation was observed. This run preceded integration of the final daily tracking changes.
+
+### Offline route comparison
+
+Run `uv run python -m scripts.route_lab --runs 30 --seed 42`. Each run generates 300 synthetic destinations between 1 and 5 km from a common restaurant. Each policy receives the same 9,000 orders. The comparison uses the application travel model and assumes riders at pickup.
+
+| Policy | Mean distance per 300 orders | Reduction from individual trips |
+| --- | ---: | ---: |
+| Individual trips | 900.68 km | 0% |
+| Always pair consecutive orders | 964.80 km | −7.12% |
+| Apply the planner to consecutive pairs | 859.23 km | 4.60% |
+| Greedily choose compatible pairs from sets of ten | 691.55 km | 23.22% |
+
+Unconditional pairing exceeded the three-minute delay threshold 3,798 times. The pooled comparison selected 2,965 pairs with maximum modeled extra time 180 seconds. Setting `--group-size 2` reduced the pooled benefit to 4.60%. This offline experiment omits road traffic, contention, arrivals over time and rider repositioning. Its pooled result is not a production savings claim. Live dispatch does not wait for a pool of ten.
+
 ## December 23, 2026 · Independent capacity and reconnects
+
+The earlier daily release [1752f76](https://github.com/HimanshuMankotia/OpenTomato/commit/1752f76) passed [27 CI tests](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/51139062589) and the hosted independent-slot and three-browser checks. The hosted walkthrough and bonus exercise initially hit connection resets when run together. Both passed serially on new fleets. First and replacement offers appeared at 0.58 and 31.43 seconds. Live SSE ETA changed from 270 to 98 seconds. Late acceptance, forged signatures and replays were rejected. The connection resets remain unexplained.
 
 The [local regression tests](../tests/test_delivery.py) passed with PostgreSQL 19, with 27 pytest cases in 17.19 seconds. The candidate OpenAPI document matched production revision `c5f331d` across all 15 operations and 15 component schemas. The pinned Python runtime and both npm dependency audits reported no known vulnerabilities.
 

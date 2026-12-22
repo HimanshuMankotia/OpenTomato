@@ -11,12 +11,12 @@ GitHub reports the public repository was created on December 21 at 14:40:57 IST.
 | Mon Dec 21 | Initial implementation, deployed queue and Postgres, tests, simulator, browser checks and project documentation |
 | Tue Dec 22 | Implemented deadline-aware retries and recovery of missing wakeups. [Tests](TEST_RESULTS.md) cover unacknowledged sends, worker termination before commit, duplicate delivery, contention and fleet isolation |
 | Wed Dec 23 | Tested two viewers, dropped GPS uploads, reconnect, reordered fixes and paired rider access. Audited two independent slots and delayed queue messages. Physical phone movement on HTTPS remains unverified |
-| Thu Dec 24 | Add route and surge decision explanations to the dispatch view, exercise boundary distances and both drop sequences |
+| Thu Dec 24 | Repeat the [route lab and surge walkthrough](BONUS.md), verify the Dispatch panel, test radius boundaries and both drop orders, and extend the rush demonstration if the checks pass |
 | Fri Dec 25 | Evaluate support on held-out paraphrases, add privacy tests and document measured intent accuracy and failure examples |
 | Sat Dec 26 | Verify all acceptance criteria against the latest deployed commit in a fresh browser. Prepare the submission and walkthrough. Submit only with the participant's explicit authorization |
 | Sun Dec 27 | Contingency for failures before 23:59 IST. Check for confirmation of receipt |
 
-For each work day, inspect the current branch, implement and test a useful improvement, commit only substantive verified changes, then check GitHub Actions and the corresponding Vercel deployment. This plan alone does not schedule work.
+For each work day, inspect the current branch, implement and test a useful improvement, commit only substantive verified changes, then check GitHub Actions and the corresponding Vercel deployment. Check the active local reminder and release history before starting a duplicate run.
 
 ## Final check
 

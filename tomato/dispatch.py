@@ -2,8 +2,11 @@
 
 import time
 
+from psycopg.types.json import Jsonb
+
 from .core import HOSTED, RADIUS, SURGE_RADIUS, db, event, one, require
-from .geo import batch_plan
+from .pressure import measure
+from .routing import evaluate
 
 TOPIC = "opentomato-dispatch"
 
@@ -75,12 +78,32 @@ def accept(c, uid, offer_id):
         "OFFER_EXPIRED",
         "This offer is no longer available.",
     )
+    # Serialize acceptances on this rider. Do not wait on another order
+    # while holding our order lock. If pickup or cancellation owns that row,
+    # keep this assignment independent.
+    actor = one(c, "SELECT capacity FROM actors WHERE id=%s FOR NO KEY UPDATE", uid)
+    partner, plan, reason = None, None, "SINGLE"
+    if actor["capacity"] == 2:
+        other = one(
+            c,
+            """SELECT o.* FROM orders o JOIN offers f ON f.order_id=o.id
+            WHERE f.rider_id=%s AND f.state='ACCEPTED' FOR SHARE OF o SKIP LOCKED""",
+            uid,
+        )
+        if other:
+            fix = one(c, "SELECT lat,lng,speed FROM locations WHERE rider_id=%s", uid)
+            plan, reason = evaluate(other, o, fix)
+            if plan:
+                partner = other["id"]
+    decision = (f["decision"] or {}) | dict(route=plan, reason=reason)
     assigned = one(
         c,
-        """UPDATE offers SET state='ACCEPTED' WHERE id=%s
+        """UPDATE offers SET state='ACCEPTED',batch_with=%s,decision=%s WHERE id=%s
         AND expires_at>clock_timestamp() AND state='PENDING'
         AND EXISTS(SELECT 1 FROM locations WHERE rider_id=%s AND seen>clock_timestamp()-interval '60 seconds')
         RETURNING id""",
+        partner,
+        Jsonb(decision),
         offer_id,
         uid,
     )
@@ -118,22 +141,8 @@ def choose(c, o):
         ORDER BY metres,a.id""",
         params,
     ).fetchall()
-    demand = one(
-        c,
-        """SELECT count(*) AS n FROM orders o JOIN dispatch_jobs j ON j.order_id=o.id
-        WHERE o.status='READY' AND o.rider_id IS NULL AND o.fleet=%s AND (j.waiting OR j.due<=now())
-        AND ll_to_earth(o.pickup_lat,o.pickup_lng)<@earth_box(ll_to_earth(%s,%s),%s)
-        AND earth_distance(ll_to_earth(o.pickup_lat,o.pickup_lng),ll_to_earth(%s,%s))<=%s""",
-        o["fleet"],
-        params["y"],
-        params["x"],
-        RADIUS,
-        params["y"],
-        params["x"],
-        RADIUS,
-    )["n"]
-    supply = sum(r["free"] for r in candidates if r["metres"] <= RADIUS)
-    surge = demand > max(1, supply)
+    zone = measure(c, params, candidates)
+    surge = zone["expanded"]
     for r in candidates:
         if r["metres"] > RADIUS and not surge:
             break
@@ -145,11 +154,13 @@ def choose(c, o):
             continue
         slot = one(
             c,
-            """SELECT s.slot FROM slots s JOIN locations l USING(rider_id)
+            """SELECT s.slot,l.lat,l.lng,l.speed,earth_distance(ll_to_earth(l.lat,l.lng),ll_to_earth(%s,%s)) AS metres FROM slots s JOIN locations l USING(rider_id)
             WHERE s.rider_id=%s AND l.seen>clock_timestamp()-interval '60 seconds'
             AND earth_distance(ll_to_earth(l.lat,l.lng),ll_to_earth(%s,%s))<=%s
             AND NOT EXISTS (SELECT FROM offers f WHERE f.rider_id=s.rider_id AND f.slot=s.slot
                 AND state IN ('PENDING','ACCEPTED')) ORDER BY slot LIMIT 1""",
+            params["y"],
+            params["x"],
             uid,
             params["y"],
             params["x"],
@@ -162,23 +173,27 @@ def choose(c, o):
              WHERE f.rider_id=%s AND f.state IN ('PENDING','ACCEPTED')""",
             (uid,),
         ).fetchall()
-        # A route plan is optional. The locked, free slot determines capacity.
-        partner = None
-        if r["capacity"] == 2 and active and batch_plan(active[0], o):
-            partner = active[0]["id"]
+        plan, reason = None, "SINGLE" if not active else "INDEPENDENT"
+        if r["capacity"] == 2 and len(active) == 1:
+            plan, reason = evaluate(active[0], o, slot)
+        # An offer can suggest a route. Only acceptance can establish a link.
+        decision = dict(
+            zone=zone, free_before=r["capacity"] - len(active), proposed=plan, proposal_reason=reason
+        )
         offer = one(
             c,
-            """INSERT INTO offers(order_id,rider_id,slot,distance_m,surge,batch_with)
-            VALUES(%s,%s,%s,%s,%s,%s) RETURNING expires_at""",
+            """INSERT INTO offers(order_id,rider_id,slot,distance_m,surge,decision,batch_with)
+            VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING expires_at""",
             o["id"],
             uid,
             slot["slot"],
-            round(r["metres"]),
+            round(slot["metres"]),
             surge,
-            partner,
+            Jsonb(decision),
+            active[0]["id"] if plan else None,
         )
-        return offer["expires_at"], surge
-    return None, surge
+        return offer["expires_at"], zone
+    return None, zone
 
 
 def process(oid=None, *, expected_due=None):
@@ -224,7 +239,7 @@ def process(oid=None, *, expected_due=None):
         )
         if expired:
             event(c, oid, "OFFER_EXPIRED")
-        expires_at, surge = choose(c, o)
+        expires_at, zone = choose(c, o)
         found = expires_at is not None
         if found:
             event(c, oid, "OFFER_SENT")
@@ -234,13 +249,14 @@ def process(oid=None, *, expected_due=None):
         parked = not found and job["misses"] >= 12
         schedule = one(
             c,
-            """UPDATE dispatch_jobs SET waiting=%s,misses=%s,surge=%s,
+            """UPDATE dispatch_jobs SET waiting=%s,misses=%s,surge=%s,pressure=%s,
             due=CASE WHEN %s THEN 'infinity'::timestamptz
                      ELSE coalesce(%s::timestamptz,clock_timestamp()+make_interval(secs=>%s)) END
             WHERE order_id=%s RETURNING CASE WHEN isfinite(due) THEN due END AS due""",
             not found,
             0 if found else job["misses"] + 1,
-            surge,
+            zone["expanded"],
+            Jsonb(zone),
             parked,
             expires_at,
             delay,

@@ -4,6 +4,10 @@
 
 OpenTomato dispatches paid food orders to nearby riders. Every active offer reserves a real capacity slot in PostgreSQL. Customers see order changes, rider fixes and an estimated arrival time over Server-Sent Events.
 
+## Inspect the dispatch decision
+
+Open **Dispatch** for an order to inspect the last search radius, local waiting orders, free slots and elapsed kitchen, assignment and pickup times. A confirmed pair shows both distance estimates, percentage saved and the longest additional wait. The [bonus design and sources](docs/BONUS.md) explain how to reproduce the result and how to deploy or roll back the policy.
+
 ## Try a delivery
 
 1. Open **New delivery**. Set the restaurant near the rider, choose a drop-off on the map, enter an amount in rupees and place the order. The browser can use device location, a map click or coordinates. The initial viewport may be centered on an approximate area supplied by Vercel.
@@ -42,6 +46,7 @@ Paste the token under **Authorize** in Swagger or send `Authorization: Bearer <t
 | GET `/api/riders/{id}/offers` | Own live offers with `offer_id` and `order_id`. The UI opts into `?details=true` for deadline, pickup and route metadata |
 | POST `/api/riders/{id}/offers/{offerId}/accept` | Rider JWT. Empty body allowed. Late acceptance returns 409 |
 | GET `/api/orders/{id}` | Includes `id`, `status`, numeric `total`, payment and dispatch state, timeline, position and ETA |
+| GET `/api/orders/{id}/dispatch` | Authenticated order access. Returns the latest search evidence, phase durations and aggregate route estimates without exposing the other customer |
 | GET `/api/orders/{id}/track` | Customer or admin JWT. SSE events `snapshot` and `update` carry a full order view. Reconnect after 50 seconds until terminal. Example command below |
 | POST `/api/support/ask` | Pass `order_id` and `question`. Returns grounded answer, tools used, delay classification, ETA and routing mode |
 | GET `/api/ops/delays` | Admin's oldest 100 open orders with delay reasons |
@@ -75,6 +80,7 @@ For the HTTP tests, use a running server with its worker and matching webhook se
 ```sh
 uv run python -m scripts.walkthrough --url http://127.0.0.1:8000 --lat 12.971 --lng 77.594
 uv run python -m scripts.capacity --url http://127.0.0.1:8000 --lat 12.971 --lng 77.594
+uv run python -m scripts.route_lab --runs 30 --seed 42
 uv run python -m scripts.bonus --url http://127.0.0.1:8000 --lat 12.971 --lng 77.594
 uv run python -m scripts.simulate --lat 12.971 --lng 77.594
 uv run python -m scripts.simulate --lat 12.971 --lng 77.594 --orders 300 --riders 100 --seconds 120
@@ -103,7 +109,7 @@ npm test -- http://127.0.0.1:8000 12.971 77.594
 | M6 | Signed mock payment, timestamp check, amount matching and replay protection implemented |
 | M7 | Local intent model and authorized tool calls live. Optional Vercel AI Gateway integration requires account activation |
 | G1–G2 | PostgreSQL contention tests, CI, signed walkthrough and paced simulator included |
-| Bonus | Compatible pickups can share a route. Independent orders can use the second slot across restaurants or after pickup. Pressure-based radius expansion and shared rate limits implemented |
+| Bonus | [Batching, surge and rate limits](docs/BONUS.md). Two independent slots, route savings and delay guards, local pressure, advisory forecast, atomic quotas and retry hints |
 | UI | Customer, restaurant, rider, dispatch and support views. Browser GPS tested with controlled positions. Physical movement and OS permission behavior still need device verification |
 
 ## Measurements and limits
@@ -124,6 +130,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 21, 2026 | Support tried Vercel AI Gateway. The team received HTTP 403 because billing verification is required. The deployed path uses an in-process intent classifier. | [Implementation](tomato/support.py) and [intent tests](tests/test_support.py) |
 | Dec 22, 2026 | Codex traced early and missing callbacks, added deadline checks and recovery on rider activity, and tested process death and concurrent retries with isolated PostgreSQL. | [Dispatch worker](tomato/dispatch.py), [fault tests](tests/test_delivery.py) and [measurements](docs/TEST_RESULTS.md) |
 | Dec 23, 2026 | Codex investigated the capacity audit, separated independent orders from route pairing, hardened queue and tracking recovery, added key checks and tested two concurrent viewers with a paired rider. | [Capacity exercise](scripts/capacity.py), [browser test](tests/browser/pairing.cjs) and [results](docs/TEST_RESULTS.md) |
+| Dec 23, 2026 | Codex reviewed company engineering reports, implemented the bonus policies and Dispatch explanation, and compared them using isolated tests and a seeded route experiment. | [Design](docs/BONUS.md), [route lab](scripts/route_lab.py) and [results](docs/TEST_RESULTS.md) |
 
 `AI_MODEL=local` uses a small English multinomial Naive Bayes model. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. No model can supply order IDs or write statuses. The response is rendered from authenticated data. Unconfirmed delay causes return UNKNOWN. To opt into a gateway model, configure a tool-capable model ID and an authorized gateway account. Only the question and tool definitions leave the app in that mode. Avoid personal details in questions.
 

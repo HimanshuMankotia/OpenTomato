@@ -71,21 +71,33 @@ def run(url, lat, lng):
     views = [call("orders/" + oid, u) for oid in (a, b)]
     assert [v["stop_number"] for v in views] == [1, 2]
     assert all(v["batch"] and v["rider_id"] == r["id"] for v in views)
+    evidence = [call(f"orders/{oid}/dispatch", u) for oid in (a, b)]
+    for d in evidence:
+        assert d["decision"] == "COMPATIBLE_BATCH"
+        assert d["route"]["combined_m"] < d["route"]["separate_m"]
+        assert d["route"]["extra_seconds"] <= 180
+    assert any(d["zone"]["expanded"] and d["zone"]["free_slots"] == 0 for d in evidence)
+    print("First search", evidence[0 if first == a else 1]["zone"], "route", evidence[0]["route"])
     for oid in (a, b):
         call(f"orders/{oid}/status", r, dict(status="PICKED_UP"))
-    for oid in (a, b):
-        call(f"orders/{oid}/status", r, dict(status="DELIVERED"))
-    for i in range(16):
-        result = call(
+    call(f"orders/{a}/status", r, dict(status="DELIVERED"))
+    # A slow network can replenish a token before the 16th request.
+    for i in range(30):
+        reply = api.post(
             "support/ask",
-            u,
-            dict(order_id=a, question="Where is my order?"),
-            expect=429 if i == 15 else 200,
+            headers={"Authorization": "Bearer " + u["token"]},
+            json=dict(order_id=a, question="Where is my order?"),
         )
-        if i < 15:
-            assert result["status"] == "DELIVERED" and result["eta_seconds"] == 0
-    assert result["error"]["code"] == "RATE_LIMITED"
-    print("Passed surge, two-stop batch, completion and HTTP 429 on request 16")
+        if reply.status_code == 429:
+            assert i >= 15 and int(reply.headers["Retry-After"]) > 0
+            assert reply.json()["error"]["code"] == "RATE_LIMITED"
+            break
+        assert reply.status_code == 200 and reply.json()["eta_seconds"] == 0
+    else:
+        raise AssertionError("No rate limit observed")
+    call(f"orders/{b}/status", r, dict(status="DELIVERED"))
+    assert call(f"orders/{b}", u)["status"] == "DELIVERED"
+    print(f"Passed surge, batch, support 429 on request {i + 1} and delivery during throttling")
     api.close()
 
 

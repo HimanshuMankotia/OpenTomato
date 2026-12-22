@@ -73,6 +73,8 @@ async function verify(browser, base, lat, lng) {
   await customer.locator(".estimate").waitFor();
   await customer.getByText("The rider has your order.").waitFor();
   await observer.getByText("The rider has your order.").waitFor();
+  await customer.locator("#decision").getByText("Rider to pickup").waitFor();
+  await customer.locator("#decision").getByText("Kitchen time").waitFor();
   await customer.context().setOffline(true);
   await customer.getByText("Offline · Showing last update").waitFor();
   await customer.getByText("ETA paused").waitFor();

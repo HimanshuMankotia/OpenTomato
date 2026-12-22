@@ -3,6 +3,7 @@ import math
 from .core import SPEED, one, require
 from .dispatch import wake_waiters
 from .geo import dest, distance, pickup
+from .routing import HANDOFF, length, remaining, travel
 
 
 def ping(c, u, p):
@@ -40,11 +41,24 @@ def ping(c, u, p):
 SNAPSHOT = """SELECT o.*,clock_timestamp() AS observed, l.lat AS y,l.lng AS x,l.seen,l.speed,
     l.seen>clock_timestamp()-interval '60 seconds' AS online,
     f.expires_at>clock_timestamp() AS pending,coalesce(f.surge,j.surge,false) AS surge,
-    j.waiting, (SELECT jsonb_agg(jsonb_build_object('id',e.id,'event',e.event,'at',e.at) ORDER BY e.id)
+    j.waiting,j.pressure, (SELECT jsonb_agg(jsonb_build_object('id',e.id,'event',e.event,'at',e.at) ORDER BY e.id)
         FROM events e WHERE e.order_id=o.id) AS timeline
     FROM orders o LEFT JOIN locations l ON l.rider_id=o.rider_id
     LEFT JOIN offers f ON f.order_id=o.id AND f.state IN ('PENDING','ACCEPTED')
     LEFT JOIN dispatch_jobs j ON j.order_id=o.id WHERE o.id=%s"""
+
+
+def route_partner(c, oid):
+    return one(
+        c,
+        """SELECT o.*,CASE WHEN a.batch_with=b.order_id THEN a.decision->'route' ELSE b.decision->'route' END AS plan
+           FROM orders o JOIN offers a ON a.order_id=o.id
+           JOIN offers b ON b.order_id=%s AND b.rider_id=a.rider_id
+           WHERE a.state='ACCEPTED' AND b.state='ACCEPTED'
+           AND ((a.batch_with=b.order_id AND a.decision->>'reason'='COMPATIBLE_BATCH')
+             OR (b.batch_with=a.order_id AND b.decision->>'reason'='COMPATIBLE_BATCH'))""",
+        oid,
+    )
 
 
 def snapshot(c, u, oid):
@@ -58,27 +72,14 @@ def snapshot(c, u, oid):
         dispatch = "ASSIGNED" if o["rider_id"] else "OFFERED" if o["pending"] else "SEARCHING"
     loc, eta, method, stop = None, None, None, None
     if o["rider_id"] and state in ("READY", "PICKED_UP"):
-        partner = one(
-            c,
-            """SELECT o.* FROM orders o JOIN offers a ON a.order_id=o.id
-           JOIN offers b ON b.order_id=%s AND b.rider_id=a.rider_id WHERE a.state='ACCEPTED' AND b.state='ACCEPTED'
-           AND ((a.batch_with=b.order_id AND b.created_at<=a.created_at)
-             OR (b.batch_with=a.order_id AND a.created_at<=b.created_at))""",
-            oid,
-        )
+        # Only an accepted plan can influence the ETA. A proposed link may
+        # have expired, or the other delivery may already have closed.
+        partner = route_partner(c, oid)
         loc = dict(lat=o["y"], lng=o["x"], last_seen=o["seen"], online=bool(o["online"]))
         origin = pickup(o)
-        if partner:
-            stop = (
-                1
-                if (distance(origin, o), str(oid)) < (distance(origin, partner), str(partner["id"]))
-                else 2
-            )
+        stops, stop = remaining(o, partner, partner and partner["plan"])
         if loc["online"]:
-            via = state == "READY"
-            route = [loc] + ([origin] if via else []) + ([partner] if stop == 2 else []) + [o]
-            metres = sum(distance(a, b) for a, b in zip(route, route[1:]))
-            eta = math.ceil(metres * 1.25 / max(2, o["speed"] or SPEED) + 60 * (1 + via + (stop == 2)))
+            eta = math.ceil(travel(length([loc, *stops]), o["speed"]) + HANDOFF * len(stops))
             method = "gps_smoothed" if o["speed"] else "distance_estimate"
     if state == "DELIVERED":
         eta = 0
@@ -109,6 +110,63 @@ def snapshot(c, u, oid):
         stop_number=stop,
     )
     return public, o
+
+
+def explain(c, u, oid):
+    view, o = snapshot(c, u, oid)
+    offer = one(
+        c,
+        """SELECT distance_m,decision,created_at,state FROM offers
+        WHERE order_id=%s ORDER BY created_at DESC LIMIT 1""",
+        oid,
+    )
+    looking = view["dispatch_status"] == "SEARCHING"
+    decision = (offer and offer["decision"]) or {}
+    zone = o["pressure"] if looking else decision.get("zone")
+    partner = route_partner(c, oid) if view["batch"] else None
+    plan = partner and partner["plan"]
+    # Report aggregate evidence only. No paired customer IDs, coordinates or route arrays.
+    metrics = (
+        {k: plan[k] for k in ("separate_m", "combined_m", "saving_pct", "extra_seconds")}
+        if plan
+        else None
+    )
+    events = {e["event"]: e["at"] for e in view["timeline"]}
+
+    def elapsed(start, end):
+        from datetime import datetime
+
+        if start in events and end in events:
+            return round(
+                (
+                    datetime.fromisoformat(events[end]) - datetime.fromisoformat(events[start])
+                ).total_seconds(),
+                3,
+            )
+
+    if looking or not offer:
+        reason = view["dispatch_status"]
+    elif plan:
+        reason = "COMPATIBLE_BATCH"
+    elif offer["state"] == "PENDING":
+        reason = "OFFERED"
+    elif decision.get("route"):
+        reason = "BATCH_ENDED"
+    else:
+        reason = decision.get("reason", offer["state"])
+    return dict(
+        decision=reason,
+        zone=zone,
+        route=metrics,
+        distance_m=offer["distance_m"] if offer and not looking else None,
+        free_before=decision.get("free_before") if not looking else None,
+        phases_seconds=dict(
+            kitchen=elapsed("ACCEPTED", "READY"),
+            assignment=elapsed("READY", "RIDER_ASSIGNED"),
+            pickup=elapsed("RIDER_ASSIGNED", "PICKED_UP"),
+            delivery=elapsed("PICKED_UP", "DELIVERED"),
+        ),
+    )
 
 
 def classify(s, o):
