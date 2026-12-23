@@ -14,4 +14,4 @@ In [orders.py](../../tomato/orders.py) and [dispatch.py](../../tomato/dispatch.p
 
 **How did you verify it?**
 
-[profile_backend.py](../../scripts/profile_backend.py) counted 10,640 application SQL calls before and 7,300 after on the same local scenario. I also measure READY to first offer separately from the rider poll, network time and client launch schedule. [Benchmark details](../BENCHMARKS.md#6-backend-query-cost).
+[profile_backend.py](../../scripts/profile_backend.py) counted 10,640 application SQL calls before and 7,300 after on the same local scenario. Hosted READY-to-first-offer p95 fell from 145.47 ms to 127.65 and 120.64 ms. Both uniform runs exceeded two minutes through the final READY response. I report [dispatch and client timing separately](../BENCHMARKS.md#7-uniform-hosted-backend-comparison).

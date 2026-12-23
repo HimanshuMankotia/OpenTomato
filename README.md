@@ -143,6 +143,8 @@ An admin can inspect `GET /api/ops/coverage/{id}` for the pickup's shortage, fiv
 
 ## Measurements and limits
 
+**Uniform pacing with no hedging.** The backend comparison recorded READY-to-first-offer p95 of 145.47 ms before and 127.65 and 120.64 ms after. Each run delivered 200 unique assignments with no double assignment. The two new runs took **125.122 s** and **120.793 s** through the last READY response. Both missed 120 seconds. The second reproduced a stall on all 36 pooled connections. [Full results, including GPS and retry costs](docs/BENCHMARKS.md#7-uniform-hosted-backend-comparison).
+
 Two hosted 300-order runs with the updated simulator completed through the last READY response in **117.483 s** and **119.754 s**. Both had zero socket timeouts and no ordinary retries. The first used 54 extra requests to recover slow operations. The second used none. Each produced 200 unique assignments and 100 waiting orders. This measures an adaptive client against the same application, with the final order launched earlier. [See the full timing comparison](docs/BENCHMARKS.md#5-why-36-requests-timed-out).
 
 The Dec 23 local multi-restaurant run placed 300 orders across 12 test restaurants in 119.59 seconds. All 100 riders took two orders from different restaurants. PostgreSQL confirmed 200 distinct assignments, zero incorrect batch links and 100 waiting jobs. GPS p95 was 70 ms and READY-to-accept p95 was 1.04 seconds.

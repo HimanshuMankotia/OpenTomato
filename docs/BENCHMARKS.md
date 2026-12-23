@@ -180,3 +180,37 @@ On December 23 the [local profiler](../scripts/profile_backend.py) ran the same 
 Total calls fell from 10,640 to 7,300 (31.4%). These counts cover application calls to Connection.execute in the measured operations. They exclude provisioning, transaction protocol, pool checks and internal database work. Times include local TestClient overhead on HTTP operations. One sequential run per version cannot establish hosted throughput. Some local tails rose, including payment p95 from 13.07 to 14.02 ms.
 
 On PostgreSQL 19 with 100 fresh, fully occupied riders, EXPLAIN ANALYZE showed 100 probes of the attempts index for cooldowns before the change and one afterward. The candidate result went from 100 rows to zero in this case. The per-rider check for occupied slots remains. The [interview notes](interview/BACKEND.md) cover correctness under contention.
+
+## 7. Uniform hosted backend comparison
+
+**Did the backend improve?** Across two runs on [13c0887](https://github.com/HimanshuMankotia/OpenTomato/commit/13c0887), p95 time from READY to the first offer was 12.25% and 17.07% lower than the control. Assignment p95 fell 7.3% and 6.2%. GPS tails got worse. Both runs exceeded 120 seconds through the final READY response. These are three observations on a shared hosted service. They cannot predict the organizer's network or guarantee a speedup.
+
+All three runs used [simulate.py](../scripts/simulate.py) and [transport.py](../scripts/transport.py) unchanged on December 23. The control options were `--uniform` and `--no-hedge`. Each run held 100 riders at two slots each, one kitchen, 300 orders over 120 seconds, five-second GPS, 36 shared connections and an eight-second socket read timeout. Each order went through create, signed payment, acceptance and READY. A local observer timed calls and compared first event timestamps in the authenticated order histories. The repeat also recorded when headers were sent. The observer sent no requests. Ordinary failure retries stayed enabled.
+
+| Measurement | Before, 0e88d4f | After, 13c0887 | Repeat, 13c0887 |
+| --- | ---: | ---: | ---: |
+| Last launch (s) | 119.605 | 119.615 | 119.608 |
+| Time from last launch to all READY responses (s) | 1.243 | 5.507 | 1.185 |
+| Elapsed through last READY (s) | 120.848 | 125.122 | 120.793 |
+| First to last PLACED (s) | 119.631 | 123.951 | 119.605 |
+| First PLACED to last READY (s) | 120.508 | 124.805 | 120.504 |
+| Longest gap between placements (s) | 0.853 | 2.819 | 8.14 |
+| Order creation through READY p95 (ms) | 1494 | 1424 | 5777 |
+| GPS p95 (ms) | 581 | 970 | 1019 |
+| Client READY request to acceptance p95 (ms) | 2545 | 2382 | 2369 |
+| Offer poll p95 (ms) | 392.34 | 325.59 | 352.57 |
+| Rider acceptance request p95 (ms) | 371.71 | 320.78 | 344.65 |
+| PLACED to READY p95 (ms) | 1123.9 | 1121.63 | 1426.11 |
+| READY to first offer p95 (ms) | 145.47 | 127.65 | 120.64 |
+| READY to assignment p95 (ms) | 2184.41 | 2024.81 | 2050.04 |
+| First offer to assignment p95 (ms) | 1968.08 | 1913.64 | 1940.77 |
+| Socket read timeouts | 1 | 0 | 36 |
+| Ordinary retries | 1 | 0 | 36 |
+
+All three cohorts had exactly one PLACED and one READY per order, 200 distinct assignments with matching events, 100 searching and no load above two. Waiting orders had no free slots because the exercise held accepted jobs open. Event intervals ending in an offer or assignment cover 200 orders. READY to assignment includes the rider polling interval. The first offer is measured at the worker's event write. GPS and the client acceptance series include queuing and retries. Individual request metrics cover successful calls.
+
+**Where did the two minutes go?** The last launch was scheduled at 119.6 s, leaving 400 ms for four serial HTTP responses. The control's one timeout happened during validation after the timed phase. In the first run after deployment a late order creation took 5.055 s. The trace for that run cannot separate the wait for a connection from the response itself. In the repeat the stall had cleared before the last launch. The final order still needed 1.185 s. All elapsed times include the last acknowledgement.
+
+**Why exactly 36 timeouts?** The repeat lost progress on all 36 reused connections. The failed attempts sent headers during a 1.465 s window with zero recorded queue wait. They covered 30 GPS writes, three creates, one payment and two status changes. Later operations waited up to 6.70 s to send. All three retried creates returned HTTP 201, so the earlier attempts had not already committed those orders. Ordinary retries recovered every operation.
+
+Vercel request timestamps show a gap from 18:30:28.68 to 18:30:36.84 IST between order creations, consistent with the 8.14 s gap in PLACED events. From 18:30:30 to 18:30:35, all 57 logged requests were worker callbacks with HTTP 204 and none were public API calls. A separate queue callback returned HTTP 500 at 18:30:01 when another consumer already held the message. That occurred inside the queue client before dispatch logic ran. The data support a stall on the path from the client to logged API traffic. They do not pinpoint the failing network component. The database changes leave this risk unresolved.

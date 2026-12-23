@@ -4,7 +4,7 @@
 
 **How did you isolate the failure?**
 
-I traced connection reuse, queue time and sends. Two waves each occupied all 36 pooled connections. Fresh health and static requests succeeded during both waves. That isolated a shared transport stall. I cannot identify the exact failing network hop.
+I traced connection reuse, queue time and sends. Two waves each occupied all 36 pooled connections. Fresh health and static requests succeeded during both waves. That isolated a shared transport stall. On a later [uniform repeat](../BENCHMARKS.md#7-uniform-hosted-backend-comparison), all 36 pooled reads timed out. Vercel recorded 57 successful queue callbacks and zero public API requests during five seconds of the gap. I cannot identify the exact failing network hop.
 
 **How do you keep orders moving?**
 
