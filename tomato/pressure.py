@@ -46,32 +46,35 @@ def pressure(waiting, free, prediction=None):
 
 
 def measure(c, params, candidates):
-    # Count READY work without a live offer. A worker may be retrying one
-    # expired offer before its replacement has been written.
-    row = c.execute(
-        """
-        SELECT count(*) AS n FROM orders o JOIN dispatch_jobs j ON j.order_id=o.id
-        WHERE o.status='READY' AND o.rider_id IS NULL AND o.fleet=%(fleet)s
-        AND NOT EXISTS (SELECT FROM offers f WHERE f.order_id=o.id AND f.state='PENDING'
-                        AND f.expires_at>statement_timestamp())
-        AND ll_to_earth(o.pickup_lat,o.pickup_lng)<@earth_box(ll_to_earth(%(y)s,%(x)s),%(r)s)
-        AND earth_distance(ll_to_earth(o.pickup_lat,o.pickup_lng),ll_to_earth(%(y)s,%(x)s))<=%(r)s
-        """,
-        params,
-    ).fetchone()
-    free = sum(r["free"] for r in candidates if r["metres"] <= RADIUS and not r["cooling"])
-    # Forecast in shadow mode. Keep immature or noisy history out of live matching.
-    history = c.execute(
+    # Aggregate repeated pickups before the spherical check. The same pickup
+    # can have many waiting orders and several completed history buckets.
+    # Age -1 is live demand. Missing historical intervals are filled by forecast().
+    rows = c.execute(
         """WITH boundary AS (
-             SELECT date_bin('5 minutes',statement_timestamp(),timestamptz '2000-01-01 UTC') AS cut)
-        SELECT ceil(extract(epoch FROM cut-e.at)/300)::int-1 AS age,count(*) AS n
-        FROM boundary, events e JOIN orders o ON e.order_id=o.id
-        WHERE e.event='READY' AND o.fleet=%(fleet)s AND e.at>=cut-interval '30 minutes' AND e.at<cut
-        AND earth_distance(ll_to_earth(o.pickup_lat,o.pickup_lng),ll_to_earth(%(y)s,%(x)s))<=%(r)s
+            SELECT date_bin('5 minutes',statement_timestamp(),timestamptz '2000-01-01 UTC') AS cut
+        ), counts AS MATERIALIZED (
+            SELECT -1 AS age, o.pickup_lat AS y, o.pickup_lng AS x, count(*) AS n
+            FROM orders o JOIN dispatch_jobs j ON j.order_id=o.id
+            WHERE j.fleet=%(fleet)s AND o.fleet=%(fleet)s AND o.status='READY' AND o.rider_id IS NULL
+              AND NOT EXISTS (SELECT FROM offers f WHERE f.order_id=o.id
+                              AND f.state='PENDING' AND f.expires_at>statement_timestamp())
+              AND ll_to_earth(o.pickup_lat,o.pickup_lng)<@earth_box(ll_to_earth(%(y)s,%(x)s),%(r)s)
+            GROUP BY o.pickup_lat,o.pickup_lng
+            UNION ALL
+            SELECT ceil(extract(epoch FROM cut-e.at)/300)::int-1 AS age,o.pickup_lat,o.pickup_lng,count(*)
+            FROM boundary,events e JOIN orders o ON e.order_id=o.id
+            WHERE e.event='READY' AND o.fleet=%(fleet)s AND e.at>=cut-interval '30 minutes' AND e.at<cut
+            GROUP BY 1,2,3
+        )
+        SELECT age,sum(n)::bigint AS n FROM counts
+        WHERE earth_distance(ll_to_earth(y,x),ll_to_earth(%(y)s,%(x)s))<=%(r)s
         GROUP BY age""",
         params,
     ).fetchall()
-    return pressure(row["n"], free, forecast({i["age"]: i["n"] for i in history}))
+    counts = {row["age"]: row["n"] for row in rows}
+    waiting = counts.pop(-1, 0)
+    free = sum(r["free"] for r in candidates if r["metres"] <= RADIUS and not r.get("cooling", False))
+    return pressure(waiting, free, forecast(counts))
 
 
 def nearest_eligible(candidates, radius):
@@ -79,7 +82,7 @@ def nearest_eligible(candidates, radius):
     queue = [
         (r["metres"], r["id"], r)
         for r in candidates
-        if r["free"] > 0 and not r["cooling"] and r["metres"] <= radius
+        if r["free"] > 0 and not r.get("cooling", False) and r["metres"] <= radius
     ]
     heapify(queue)
     while queue:
@@ -87,17 +90,22 @@ def nearest_eligible(candidates, radius):
 
 
 def nearby(c, params):
-    # The bounding cube uses the GiST index. The spherical distance removes corner false positives.
+    # One cooldown set per order. Drop saturated riders before computing
+    # exact distances or transferring rows. The GiST box is only a prefilter.
     return c.execute(
-        """
-        SELECT a.id,a.capacity,l.lat,l.lng,earth_distance(ll_to_earth(l.lat,l.lng),ll_to_earth(%(y)s,%(x)s)) AS metres,
-        a.capacity-(SELECT count(*) FROM offers f WHERE f.rider_id=a.id
-            AND state IN ('ACCEPTED','PENDING')) AS free,
-        EXISTS(SELECT 1 FROM offers WHERE order_id=%(id)s AND rider_id=a.id
-            AND expires_at>now()-interval '60 seconds' AND state='EXPIRED') AS cooling
-        FROM locations l JOIN actors a ON a.id=l.rider_id
-        WHERE a.fleet=%(fleet)s AND l.seen>statement_timestamp()-interval '60 seconds'
-          AND ll_to_earth(l.lat,l.lng) <@ earth_box(ll_to_earth(%(y)s,%(x)s),%(wide)s)
-          AND earth_distance(ll_to_earth(l.lat,l.lng),ll_to_earth(%(y)s,%(x)s))<=%(wide)s""",
+        """WITH available AS MATERIALIZED (
+           SELECT a.id,a.capacity,l.lat,l.lng,
+              a.capacity - (SELECT count(*) FROM offers f WHERE f.rider_id=a.id
+                            AND f.state IN ('ACCEPTED','PENDING')) AS free
+           FROM locations l JOIN actors a ON a.id=l.rider_id
+           WHERE a.fleet=%(fleet)s AND l.seen>statement_timestamp()-interval '60 seconds'
+             AND ll_to_earth(l.lat,l.lng) <@ earth_box(ll_to_earth(%(y)s,%(x)s),%(wide)s)
+             AND a.id <> ALL (ARRAY(SELECT rider_id FROM offers WHERE order_id=%(id)s
+                   AND state='EXPIRED' AND expires_at>now()-interval '60 seconds'))
+        ), distances AS MATERIALIZED (
+           SELECT *,earth_distance(ll_to_earth(lat,lng),ll_to_earth(%(y)s,%(x)s)) AS metres
+           FROM available WHERE free>0
+        )
+        SELECT * FROM distances WHERE metres<=%(wide)s""",
         params,
     ).fetchall()

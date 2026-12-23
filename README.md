@@ -8,7 +8,7 @@ OpenTomato dispatches paid food orders to nearby riders. Every active offer rese
 
 Each answer links to the implementation and explains one decision, its cost and the failure cases.
 
-[Nearest rider and locks](docs/interview/NEAREST_RIDER.md) | [Route feasibility](docs/interview/BATCHING.md) | [Bitmask matching](docs/interview/MATCHING.md) | [Surge prediction](docs/interview/SURGE.md) | [Overload](docs/interview/OVERLOAD.md) | [Private ETA](docs/interview/TRACKING.md) | [Comparative replay](docs/interview/REPLAY.md) | [Timeout recovery and pacing](docs/interview/TIMEOUTS.md)
+[Nearest rider and locks](docs/interview/NEAREST_RIDER.md) | [Route feasibility](docs/interview/BATCHING.md) | [Bitmask matching](docs/interview/MATCHING.md) | [Surge prediction](docs/interview/SURGE.md) | [Overload](docs/interview/OVERLOAD.md) | [Private ETA](docs/interview/TRACKING.md) | [Comparative replay](docs/interview/REPLAY.md) | [Timeout recovery and pacing](docs/interview/TIMEOUTS.md) | [Backend query cost](docs/interview/BACKEND.md)
 
 ## Inspect the dispatch decision
 
@@ -165,6 +165,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 23, 2026 | Codex implemented two order-specific time checks, scoped route details to the viewer, added customer tracking and support tests, and traced a reservation deadlock to the proposed partner reference. | [Decision tests](tests/test_deadlines.py), [browser exercise](tests/browser/earlier.cjs) and [measurements](docs/TEST_RESULTS.md) |
 | Dec 23, 2026 | Codex researched delivery and overload cases, implemented heap-based rider selection and offline bitmask pairing, added staffing advice, measured overload and wrote the interview notes. | [Research](docs/RESEARCH.md), [benchmarks](docs/BENCHMARKS.md) and [browser test](tests/browser/comparison.cjs) |
 | Dec 23, 2026 | Codex investigated correlated socket stalls, added deadline pacing and bounded duplicate requests to the simulator, then retested the hosted API. | [Interview answer](docs/interview/TIMEOUTS.md) and [results](docs/BENCHMARKS.md#5-why-36-requests-timed-out) |
+| Dec 23, 2026 | Codex profiled the backend, pruned rider searches, grouped demand and combined transactional writes. | [Interview answer](docs/interview/BACKEND.md), [local profile](scripts/profile_backend.py) and [regressions](tests/test_backend.py) |
 
 `AI_MODEL=local` uses a small English multinomial Naive Bayes model. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. No model can supply order IDs or write statuses. The response is rendered from authenticated data. Unconfirmed delay causes return UNKNOWN. To opt into a gateway model, configure a tool-capable model ID and an authorized gateway account. Only the question and tool definitions leave the app in that mode. Avoid personal details in questions.
 

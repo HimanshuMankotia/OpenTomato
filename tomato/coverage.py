@@ -53,11 +53,7 @@ def recommend(c, order):
     # Bound the admin query. Each donor needs an independent local measurement.
     donors = nsmallest(
         3,
-        (
-            r
-            for r in candidates
-            if r["metres"] > RADIUS and not r["cooling"] and r["free"] == r["capacity"]
-        ),
+        (r for r in candidates if r["metres"] > RADIUS and r["free"] == r["capacity"]),
         key=lambda r: (r["metres"], r["id"]),
     )
     common = {i["id"] for i in candidates if i["metres"] <= RADIUS}

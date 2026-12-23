@@ -158,3 +158,25 @@ The [scheduler](../scripts/simulate.py) reserves the p95 of the most recent 64 c
 **Final repeat.** The last order launched at 118.326 s. Its remaining work took 1.428 s through the last READY response. The API timelines showed a PLACED span of 118.324 s and 119.457 s from first PLACED to last READY. The largest gap was 0.786 s. All 300 orders had exactly one PLACED and one READY event, 200 unique assignments matched the rider acknowledgements and 100 remained searching. Maximum load was two. GPS p95 was 531 ms over 2,435 updates. Client READY-to-accept p95 was 2,621 ms. The first corrected run also passed all order checks, with a 2.422 s maximum placement gap, GPS p95 of 824 ms and READY-to-accept p95 of 2,699 ms. The last run did not experience a comparable socket failure wave.
 
 **How to reproduce.** Use the 300-order simulator command in section 3 with an authorised evaluation URL. The default enables both changes. Add `--uniform` to preserve the old arrival times, `--no-hedge` to disable duplicate requests or both for a control. The client reports timing, request counts, extra attempts and per-operation failures. These changes are confined to the simulator. Meeting the client deadline partly reflects starting the final order earlier. It does not prove a faster production backend or eliminate the underlying network risk. The hosted tests use synthetic data and leave isolated test cohorts in place.
+
+## 6. Backend query cost
+
+On December 23 the [local profiler](../scripts/profile_backend.py) ran the same scenario on revision 0e88d4f and on the revised backend. Use a fresh, migrated local PostgreSQL database, evaluation mode and ALLOW_DB_TESTS=1. Run the scripts.profile_backend module once without an external worker. It creates a fleet of 100 riders with two slots each, signs payments for 220 orders, runs the real dispatch worker in process, accepts 200 offers and attempts 20 searches after capacity fills. All fixes must still be fresh for this short run.
+
+| Operation | Samples | SQL calls per operation, before / after | Median ms, before / after |
+| --- | ---: | ---: | ---: |
+| GPS without repair | 100 | 3 / 1 | 13.76 / 11.54 |
+| Empty poll | 100 | 2 / 1 | 11.23 / 9.52 |
+| Poll with an offer | 200 | 2 / 1 | 11.85 / 10.25 |
+| New order | 220 | 5 / 3 | 15.45 / 14.55 |
+| Payment | 220 | 4 / 2 | 10.91 / 10.53 |
+| Restaurant acceptance | 220 | 5 / 4 | 15.55 / 14.39 |
+| READY | 220 | 6 / 5 | 16.37 / 15.55 |
+| Successful dispatch, mean calls | 200 | 12 / 10 | 18.17 / 16.55 |
+| First acceptance | 100 | 13 / 8 | 21.62 / 19.97 |
+| Second acceptance | 100 | 15 / 9 | 23.71 / 22.35 |
+| Search at capacity | 20 | 7 / 6 | 13.93 / 9.41 |
+
+Total calls fell from 10,640 to 7,300 (31.4%). These counts cover application calls to Connection.execute in the measured operations. They exclude provisioning, transaction protocol, pool checks and internal database work. Times include local TestClient overhead on HTTP operations. One sequential run per version cannot establish hosted throughput. Some local tails rose, including payment p95 from 13.07 to 14.02 ms.
+
+On PostgreSQL 19 with 100 fresh, fully occupied riders, EXPLAIN ANALYZE showed 100 probes of the attempts index for cooldowns before the change and one afterward. The candidate result went from 100 rows to zero in this case. The per-rider check for occupied slots remains. The [interview notes](interview/BACKEND.md) cover correctness under contention.

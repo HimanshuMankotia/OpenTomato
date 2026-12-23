@@ -9,7 +9,7 @@ from uuid import uuid4
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
-from .core import Error, event, one, require, token
+from .core import Error, one, require, token
 from .dispatch import enqueue, release
 from .models import Payment
 
@@ -44,40 +44,40 @@ def actors(c, body):
 def create(c, u, b, key):
     u.check("customer")
     require(b.customer_id in (None, u.id), 403, "FORBIDDEN", "Cannot order for another customer.")
-    restaurant = one(
-        c,
-        "SELECT * FROM actors WHERE id=%s AND role='restaurant' AND fleet=%s",
-        b.restaurant_id,
-        u.fleet,
-    )
-    require(restaurant, 404, "RESTAURANT_NOT_FOUND", "Restaurant not found in this fleet.")
-    fingerprint = hashlib.sha256(
-        json.dumps(b.model_dump(mode="json"), sort_keys=True).encode()
-    ).hexdigest()
-    drop = (
-        b.delivery.model_dump() if b.delivery else one(c, "SELECT lat,lng FROM actors WHERE id=%s", u.id)
-    )
+    payload = b.model_dump(mode="json")
+    fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+    # Use one statement for the pickup lookup, insertion and initial event.
+    # ON CONFLICT can see an uncommitted rival invisible to this statement's
+    # snapshot. A losing writer reads the committed fingerprint separately.
     row = one(
         c,
-        """INSERT INTO orders(fleet,customer_id,restaurant_id,idempotency_key,fingerprint,
-        total,items,pickup_lat,pickup_lng,lat,lng,prep_minutes)
-        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-        ON CONFLICT(customer_id,idempotency_key) DO NOTHING RETURNING id""",
-        u.fleet,
-        u.id,
+        """WITH shop AS (
+            SELECT id,lat,lng FROM actors WHERE id=%s AND role='restaurant' AND fleet=%s
+        ), created AS (
+            INSERT INTO orders(fleet,customer_id,restaurant_id,idempotency_key,fingerprint,
+                total,items,pickup_lat,pickup_lng,lat,lng,prep_minutes)
+            SELECT %s,customer.id,shop.id,%s,%s,%s,%s,shop.lat,shop.lng,
+                coalesce(%s,customer.lat),coalesce(%s,customer.lng),%s
+            FROM shop CROSS JOIN actors customer WHERE customer.id=%s
+            ON CONFLICT(customer_id,idempotency_key) DO NOTHING RETURNING id
+        ), logged AS (
+            INSERT INTO events(order_id,event) SELECT id,'PLACED' FROM created RETURNING order_id
+        )
+        SELECT EXISTS(SELECT FROM shop) AS found,(SELECT order_id FROM logged) AS id""",
         b.restaurant_id,
+        u.fleet,
+        u.fleet,
         key,
         fingerprint,
         b.total,
-        Jsonb(b.model_dump(mode="json")["items"]),
-        restaurant["lat"],
-        restaurant["lng"],
-        drop["lat"],
-        drop["lng"],
+        Jsonb(payload["items"]),
+        b.delivery.lat if b.delivery else None,
+        b.delivery.lng if b.delivery else None,
         b.prep_minutes,
+        u.id,
     )
-    if row:
-        event(c, row["id"], "PLACED")
+    require(row["found"], 404, "RESTAURANT_NOT_FOUND", "Restaurant not found in this fleet.")
+    if row["id"] is not None:
         return row["id"], True
     orig = one(
         c, "SELECT id,fingerprint FROM orders WHERE customer_id=%s AND idempotency_key=%s", u.id, key
@@ -123,8 +123,12 @@ def transition(c, u, oid, status):
             enqueue(c, o)
         if status == "DELIVERED":
             release(c, o)
-    c.execute("UPDATE orders SET status=%s,updated_at=clock_timestamp() WHERE id=%s", (status, oid))
-    event(c, oid, status)
+    c.execute(
+        """WITH changed AS (
+           UPDATE orders SET status=%s,updated_at=clock_timestamp() WHERE id=%s RETURNING id,status
+        ) INSERT INTO events(order_id,event) SELECT id,status FROM changed""",
+        (status, oid),
+    )
 
 
 def verify(raw, signature):
@@ -155,17 +159,22 @@ def pay(c, p):
     require(p.data.amount == o["total"], 409, "AMOUNT_MISMATCH", "Payment must match the order total.")
     outcome = "REVIEW" if o["status"] == "CANCELLED" else "SUCCEEDED"
     require(not o["paid"], 409, "PAYMENT_REPLAY", "Payment already processed.")
+    # Only the winning payment can advance paid state or create a timeline entry.
     inserted = one(
         c,
-        """INSERT INTO payments(id,order_id,amount,outcome) VALUES(%s,%s,%s,%s)
-        ON CONFLICT DO NOTHING RETURNING id""",
+        """WITH receipt AS (
+            INSERT INTO payments(id,order_id,amount,outcome) VALUES(%s,%s,%s,%s)
+            ON CONFLICT DO NOTHING RETURNING order_id,outcome
+        ), paid AS (
+            UPDATE orders o SET paid=true FROM receipt r
+            WHERE o.id=r.order_id AND r.outcome='SUCCEEDED'
+        )
+        INSERT INTO events(order_id,event) SELECT order_id,'PAYMENT_' || outcome FROM receipt
+        RETURNING id""",
         p.id,
         oid,
         p.data.amount,
         outcome,
     )
     require(inserted, 409, "PAYMENT_REPLAY", "Event already processed.")
-    if outcome == "SUCCEEDED":
-        c.execute("UPDATE orders SET paid=true WHERE id=%s", (oid,))
-    event(c, oid, "PAYMENT_" + outcome)
     return {"order_id": oid, "payment_status": outcome}

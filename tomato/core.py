@@ -44,8 +44,15 @@ def one(c, sql, *args):
     return c.execute(sql, args).fetchone()
 
 
-def event(c, oid, kind):
-    c.execute("INSERT INTO events(order_id,event) VALUES(%s,%s)", (oid, kind))
+def standalone(sql, *args):
+    """One atomic statement, no separate BEGIN/COMMIT or change to the pool default."""
+    with db() as c:
+        c.autocommit = True
+        try:
+            return one(c, sql, *args)
+        finally:
+            if not c.closed:
+                c.autocommit = False
 
 
 class Error(Exception):
@@ -93,7 +100,7 @@ def token(uid, role, fleet, ttl=6 * 3600):
     )
 
 
-def auth(credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False))):
+async def auth(credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False))):
     try:
         a = jwt.decode(
             credentials.credentials if credentials else "",

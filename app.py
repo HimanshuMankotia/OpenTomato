@@ -228,7 +228,6 @@ def rider(u, id):
 @app.post("/api/riders/{id}/location", tags=["Riders"])
 def location(id: UUID, body: Ping, u=Depends(auth)):
     rider(u, id)
-    limit("gps", str(id))
     with db() as c:
         return tracking.ping(c, u, body)
 
@@ -237,18 +236,10 @@ def location(id: UUID, body: Ping, u=Depends(auth)):
 def offers(id: UUID, details: bool = False, u=Depends(auth)):
     """Default evaluation contract. Request details for pickup, expiry, distance and batching."""
     rider(u, id)
+    if not details:
+        return {"offers": dispatch.poll(id)}
     limit("offers", u.id)
     with db() as c:
-        if not details:
-            return {
-                "offers": c.execute(
-                    """SELECT f.id AS offer_id, f.order_id FROM offers f
-                JOIN locations l USING(rider_id) WHERE f.rider_id=%s AND f.state='PENDING'
-                AND f.expires_at>clock_timestamp() AND l.seen>clock_timestamp()-interval '60 seconds'
-                ORDER BY f.expires_at""",
-                    (id,),
-                ).fetchall()
-            }
         return {
             "offers": c.execute(
                 """SELECT f.id AS offer_id,order_id,expires_at,distance_m,surge,

@@ -3,6 +3,7 @@ import math
 from .core import SPEED, one, require
 from .dispatch import wake_waiters
 from .geo import dest, distance, pickup
+from .limits import BUDGET_SQL, budget_args, check_budget
 from .routing import HANDOFF, length, remaining, travel
 
 
@@ -10,9 +11,12 @@ def ping(c, u, p):
     # Serialize just this rider's fixes, not position writes across the fleet.
     row = one(
         c,
-        """INSERT INTO locations AS l(rider_id,lat,lng,seen,captured)
+        "WITH budget AS ("
+        + BUDGET_SQL
+        + """), fix AS (
+        INSERT INTO locations AS l(rider_id,lat,lng,seen,captured)
         SELECT %s,%s,%s,clock_timestamp(),coalesce(%s,clock_timestamp())
-        WHERE coalesce(%s::timestamptz,now()) BETWEEN now()-interval '60 seconds' AND now()+interval '10 seconds'
+        FROM budget WHERE budget.retry_after=0 AND coalesce(%s::timestamptz,now()) BETWEEN now()-interval '60 seconds' AND now()+interval '10 seconds'
         ON CONFLICT(rider_id) DO UPDATE SET
         speed=CASE WHEN excluded.seen-l.seen BETWEEN interval '2 seconds' AND interval '60 seconds'
             THEN 0.65*coalesce(l.speed,%s)+0.35*least(14.0,
@@ -24,18 +28,28 @@ def ping(c, u, p):
           EXISTS (SELECT FROM slots s WHERE s.rider_id=l.rider_id
             AND NOT EXISTS (SELECT FROM offers f WHERE f.rider_id=s.rider_id AND f.slot=s.slot
               AND (f.state='ACCEPTED' OR
-                (f.state='PENDING' AND f.expires_at>clock_timestamp())))) AS has_space""",
+                (f.state='PENDING' AND f.expires_at>clock_timestamp())))) AS has_space)
+        SELECT budget.retry_after, fix.seen,
+            CASE WHEN fix.has_space THEN EXISTS(
+                SELECT FROM dispatch_jobs WHERE fleet=%s AND (
+                  due<=statement_timestamp()-interval '5 seconds'
+                  OR (waiting AND due>statement_timestamp()+interval '1 second'))
+            ) ELSE false END AS should_wake
+        FROM budget LEFT JOIN fix ON true""",
+        *budget_args("gps", u.id),
         u.id,
         p.lat,
         p.lng,
         p.captured_at,
         p.captured_at,
         SPEED,
+        u.fleet,
     )
-    if row and row["has_space"]:
+    check_budget(row)
+    if row["should_wake"]:
         # Expired reservations can trigger repair. Only the worker can actually reuse a slot.
         wake_waiters(c, u.fleet)
-    return {"updated": bool(row), "last_seen": row["seen"] if row else None}
+    return {"updated": row["seen"] is not None, "last_seen": row["seen"]}
 
 
 SNAPSHOT = """SELECT o.*,clock_timestamp() AS observed, l.lat AS y,l.lng AS x,l.seen,l.speed,

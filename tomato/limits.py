@@ -4,7 +4,7 @@ import os
 from contextlib import contextmanager
 from threading import BoundedSemaphore
 
-from .core import HOSTED, Error, db, one
+from .core import HOSTED, Error, standalone
 
 # (tokens per minute, burst). One restaurant may legally serve the whole simulator.
 BUDGETS = {
@@ -35,32 +35,33 @@ def optional_work():
         _optional.release()
 
 
-def limit(kind, identity):
-    """GCRA token bucket. next_at is when the bucket would be full again.
+# A token is an interval of virtual time. Rejections leave next_at unchanged.
+# Hot handlers embed this same statement as a CTE, gating their work on retry_after.
+BUDGET_SQL = """
+    INSERT INTO rate_buckets AS b (bucket,next_at)
+    VALUES (%s,statement_timestamp()+make_interval(secs=>%s))
+    ON CONFLICT (bucket) DO UPDATE SET
+        next_at=CASE WHEN b.next_at<=statement_timestamp()+make_interval(secs=>%s)
+            THEN greatest(b.next_at,statement_timestamp())+make_interval(secs=>%s)
+            ELSE b.next_at END,
+        retry_after=greatest(0,ceil(extract(epoch FROM
+            b.next_at-statement_timestamp()-make_interval(secs=>%s)))::int)
+    RETURNING retry_after"""
 
-    Use a short independent transaction. A failed ownership check cannot undo
-    consumption, and long business transactions never hold the caller's quota lock.
-    """
+
+def budget_args(kind, identity):
     rate, burst = BUDGETS[kind]
     step = 60 / rate
-    with db() as c:
-        result = one(
-            c,
-            """INSERT INTO rate_buckets AS b (bucket,next_at)
-            VALUES (%s,statement_timestamp()+make_interval(secs=>%s))
-            ON CONFLICT (bucket) DO UPDATE SET
-                next_at=CASE WHEN b.next_at<=statement_timestamp()+make_interval(secs=>%s)
-                    THEN greatest(b.next_at,statement_timestamp())+make_interval(secs=>%s)
-                    ELSE b.next_at END,
-                retry_after=greatest(0,ceil(extract(epoch FROM
-                    b.next_at-statement_timestamp()-make_interval(secs=>%s)))::int)
-            RETURNING retry_after""",
-            f"{kind}:{identity}",
-            step,
-            step * (burst - 1),
-            step,
-            step * (burst - 1),
-        )
-    wait = result["retry_after"]
+    allowance = step * (burst - 1)
+    return f"{kind}:{identity}", step, allowance, step, allowance
+
+
+def check_budget(row):
+    wait = row["retry_after"]
     if wait:
         raise Error(429, "RATE_LIMITED", f"Too many requests. Retry in {wait}s.", retry_after=wait)
+
+
+def limit(kind, identity):
+    """Use an independent transaction before long work or an ownership check."""
+    check_budget(standalone(BUDGET_SQL, *budget_args(kind, identity)))

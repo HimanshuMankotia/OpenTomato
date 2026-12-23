@@ -122,6 +122,12 @@ When optional work reaches the local concurrency cap, support, comparisons and a
 
 **How do locations scale?** 100 riders at five seconds per fix average 20 writes per second. One upsert per rider keeps the hot data set proportional to riders. Server time defines the 60-second cutoff. Capture times, when available, reject old or reordered updates. The [earthdistance](https://www.postgresql.org/docs/current/earthdistance.html) extension converts positions to three-dimensional coordinates. An indexed bounding cube narrows the candidates before exact spherical distance, then rider UUID breaks ties. At 5,000 riders the analogous target is 1,000 writes per second. Benchmark WAL, index churn and pool saturation before splitting by city or moving candidate lookup to Redis GEO. Keep slot allocation transactional.
 
+## Work per request
+
+- [GPS](tomato/tracking.py) and [ordinary polling](tomato/dispatch.py) apply the shared quota inside the statement that writes a fix or reads pending offers. A denied fix cannot refresh the rider. A successful fix only attempts to lock and wake jobs if there is spare capacity and eligible work. Queue repair and the fix commit together. Detailed polls use the same bucket.
+- [Candidate search](tomato/pressure.py) reads recent expired riders once per order, checks occupied slots for nearby fresh riders, then computes exact distances for the remaining riders. Full riders contribute zero free slots. Demand and forecast counts share a statement snapshot. Grouping by pickup and time bucket reduces repeated distance calculations while retaining every order's weight.
+- [Order](tomato/orders.py) and [assignment](tomato/dispatch.py) writes use PostgreSQL RETURNING to feed successful changes into their dependent writes. Duplicate creation reads the existing fingerprint in a new statement after the competing transaction commits. A failed acceptance creates no assignment, event or job deletion. Quota checks for these longer transactions commit separately.
+
 ## Reliability and policy
 
 - **Payment.** Verify timestamp and HMAC over the exact bytes before parsing. The locked order, event insert and payment state commit together. Altered payloads and old signatures return 401. Duplicate event IDs, amounts that differ and second successful payments return 409. A valid first payment after cancellation enters review. No refund provider is connected.

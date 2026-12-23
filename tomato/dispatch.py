@@ -4,7 +4,8 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from .core import HOSTED, RADIUS, SURGE_RADIUS, db, event, one, require
+from .core import HOSTED, RADIUS, SURGE_RADIUS, db, one, require, standalone
+from .limits import BUDGET_SQL, budget_args, check_budget
 from .pressure import measure, nearby, nearest_eligible
 from .routing import evaluate
 
@@ -21,6 +22,27 @@ def publish(oid, due=None, delay=0):
         if due is not None:
             payload["due"] = due.isoformat()
         send(TOPIC, payload, delay=delay or None)
+
+
+POLL_SQL = (
+    "WITH budget AS ("
+    + BUDGET_SQL
+    + """)
+    SELECT retry_after, CASE WHEN retry_after=0 THEN (
+        SELECT jsonb_agg(jsonb_build_object('offer_id',f.id,'order_id',f.order_id)
+                         ORDER BY f.expires_at,f.id)
+        FROM offers f JOIN locations l USING(rider_id)
+        WHERE f.rider_id=%s AND f.state='PENDING'
+          AND f.expires_at>clock_timestamp() AND l.seen>clock_timestamp()-interval '60 seconds'
+    ) END AS offers FROM budget"""
+)
+
+
+def poll(uid):
+    # Skip both the read and the payload work when the quota is exhausted.
+    row = standalone(POLL_SQL, *budget_args("offers", uid), uid)
+    check_budget(row)
+    return row["offers"] or []
 
 
 def enqueue(c, o):
@@ -87,10 +109,17 @@ def evaluate_live(c, first, second, rider):
 
 
 def accept(c, uid, offer_id):
-    ref = one(c, "SELECT order_id FROM offers WHERE id=%s AND rider_id=%s", offer_id, uid)
-    require(ref, 404, "OFFER_NOT_FOUND", "No such offer for this rider.")
-    oid = ref["order_id"]
-    o = one(c, "SELECT * FROM orders WHERE id=%s FOR UPDATE", oid)
+    # Resolve ownership and lock the order first. Re-read the offer after
+    # acquiring the lock so a concurrent acceptance or expiry is visible.
+    o = one(
+        c,
+        """SELECT o.* FROM orders o JOIN offers f ON f.order_id=o.id
+        WHERE f.id=%s AND f.rider_id=%s FOR UPDATE OF o""",
+        offer_id,
+        uid,
+    )
+    require(o, 404, "OFFER_NOT_FOUND", "No such offer for this rider.")
+    oid = o["id"]
     f = one(c, "SELECT * FROM offers WHERE id=%s FOR UPDATE", offer_id)
     if f["state"] == "ACCEPTED" and o["rider_id"] == uid:
         return oid
@@ -103,27 +132,47 @@ def accept(c, uid, offer_id):
     # Serialize acceptances on this rider. Do not wait on another order
     # while holding our order lock. If pickup or cancellation owns that row,
     # keep this assignment independent.
-    actor = one(c, "SELECT capacity FROM actors WHERE id=%s FOR NO KEY UPDATE", uid)
+    actor = one(
+        c,
+        "SELECT capacity FROM actors WHERE id=%s FOR NO KEY UPDATE",
+        uid,
+    )
     partner, plan, reason = None, None, "SINGLE"
     if actor["capacity"] == 2:
         other = one(
             c,
-            """SELECT o.* FROM orders o JOIN offers f ON f.order_id=o.id
+            """SELECT o.*, l.lat AS rider_lat,l.lng AS rider_lng,l.speed AS rider_speed
+            FROM orders o JOIN offers f ON f.order_id=o.id JOIN locations l ON l.rider_id=f.rider_id
             WHERE f.rider_id=%s AND f.state='ACCEPTED' FOR SHARE OF o SKIP LOCKED""",
             uid,
         )
         if other:
-            fix = one(c, "SELECT lat,lng,speed FROM locations WHERE rider_id=%s", uid)
+            fix = dict(lat=other["rider_lat"], lng=other["rider_lng"], speed=other["rider_speed"])
             plan, reason = evaluate_live(c, other, o, fix)
             if plan:
                 partner = other["id"]
     decision = (f["decision"] or {}) | dict(route=plan, reason=reason)
+    # Every dependent write is sourced from the guarded UPDATE. A lost race,
+    # expired offer or stale GPS produces zero rows throughout this statement.
     assigned = one(
         c,
-        """UPDATE offers SET state='ACCEPTED',batch_with=%s,decision=%s WHERE id=%s
-        AND expires_at>clock_timestamp() AND state='PENDING'
-        AND EXISTS(SELECT 1 FROM locations WHERE rider_id=%s AND seen>clock_timestamp()-interval '60 seconds')
-        RETURNING id""",
+        """WITH won AS (
+            UPDATE offers SET state='ACCEPTED',batch_with=%s,decision=%s
+            WHERE id=%s AND state='PENDING' AND expires_at>clock_timestamp()
+              AND EXISTS (SELECT FROM locations WHERE rider_id=%s
+                          AND seen>clock_timestamp()-interval '60 seconds')
+            RETURNING id,order_id,rider_id
+        ), claim AS (
+            INSERT INTO assignments(order_id,offer_id,rider_id)
+            SELECT order_id,id,rider_id FROM won RETURNING order_id,rider_id
+        ), assigned AS (
+            UPDATE orders o SET rider_id=a.rider_id, assigned_at=clock_timestamp()
+            FROM claim a WHERE o.id=a.order_id
+        ), finished AS (
+            DELETE FROM dispatch_jobs j USING claim a WHERE a.order_id=j.order_id
+        )
+        INSERT INTO events(order_id,event) SELECT order_id,'RIDER_ASSIGNED' FROM claim
+        RETURNING order_id""",
         partner,
         Jsonb(decision),
         offer_id,
@@ -135,12 +184,6 @@ def accept(c, uid, offer_id):
         "OFFER_EXPIRED",
         "Offer expired or rider offline. Send a fresh GPS fix and check offers.",
     )
-    c.execute(
-        "INSERT INTO assignments(order_id,offer_id,rider_id) VALUES(%s,%s,%s)", (oid, offer_id, uid)
-    )
-    c.execute("UPDATE orders SET rider_id=%s,assigned_at=clock_timestamp() WHERE id=%s", (uid, oid))
-    c.execute("DELETE FROM dispatch_jobs WHERE order_id=%s", (oid,))
-    event(c, oid, "RIDER_ASSIGNED")
     return oid
 
 
@@ -199,8 +242,12 @@ def choose(c, o):
         )
         offer = one(
             c,
-            """INSERT INTO offers(order_id,rider_id,slot,distance_m,surge,decision,batch_with)
-            VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING expires_at""",
+            """WITH reserved AS (
+                INSERT INTO offers(order_id,rider_id,slot,distance_m,surge,decision,batch_with)
+                VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING expires_at,order_id
+            ), logged AS (
+                INSERT INTO events(order_id,event) SELECT order_id,'OFFER_SENT' FROM reserved
+            ) SELECT expires_at FROM reserved""",
             o["id"],
             uid,
             slot["slot"],
@@ -248,21 +295,16 @@ def process(oid=None, *, expected_due=None):
 
                 raise RetryAfter(job["seconds_left"])
             return False
-        expired = one(
-            c,
-            """UPDATE offers SET state='EXPIRED' WHERE order_id=%s AND state='PENDING'
-            AND expires_at<=clock_timestamp() RETURNING id""",
-            oid,
+        c.execute(
+            """WITH expired AS (
+                UPDATE offers SET state='EXPIRED' WHERE order_id=%s AND state='PENDING'
+                AND expires_at<=clock_timestamp() RETURNING order_id
+            ) INSERT INTO events(order_id,event) SELECT order_id,'OFFER_EXPIRED' FROM expired""",
+            (oid,),
         )
-        if expired:
-            event(c, oid, "OFFER_EXPIRED")
         expires_at, zone = choose(c, o)
         found = expires_at is not None
-        if found:
-            event(c, oid, "OFFER_SENT")
-            delay = 30
-        else:
-            delay = min(2 ** min(5, job["misses"]), 30)
+        delay = 30 if found else min(2 ** min(5, job["misses"]), 30)
         parked = not found and job["misses"] >= 12
         schedule = one(
             c,
