@@ -58,15 +58,24 @@ def enqueue(c, o):
 def wake_waiters(c, fleet, count=2):
     # Repair lost callbacks first. A grace period leaves normal deliveries alone.
     # Only searches without a pending offer can move ahead of their deadline.
+    # Probe two ordered indexes. Only lock as many parked searches as the
+    # overdue queue leaves room for. Neither branch sorts the whole backlog.
     rows = c.execute(
-        """WITH next AS (SELECT order_id FROM dispatch_jobs
-        WHERE fleet=%s AND (due<=statement_timestamp()-interval '5 seconds'
-          OR (waiting AND due>statement_timestamp()+interval '1 second'))
-        ORDER BY CASE WHEN due<=statement_timestamp() THEN due END, created_at
-        LIMIT %s FOR UPDATE SKIP LOCKED)
-        UPDATE dispatch_jobs j SET due=clock_timestamp(), misses=0 FROM next
-        WHERE j.order_id=next.order_id RETURNING j.order_id""",
-        (fleet, count),
+        """WITH overdue AS MATERIALIZED (
+            SELECT order_id FROM dispatch_jobs WHERE fleet=%(fleet)s
+              AND due<=statement_timestamp()-interval '5 seconds'
+            ORDER BY due, created_at LIMIT %(count)s FOR UPDATE SKIP LOCKED
+        ), parked AS (
+            SELECT order_id FROM dispatch_jobs WHERE fleet=%(fleet)s AND waiting
+              AND due>statement_timestamp()+interval '1 second'
+            ORDER BY created_at LIMIT (%(count)s-(SELECT count(*) FROM overdue))
+            FOR UPDATE SKIP LOCKED
+        ), selected AS (
+            SELECT order_id FROM overdue UNION ALL SELECT order_id FROM parked
+        )
+        UPDATE dispatch_jobs j SET due=clock_timestamp(), misses=0 FROM selected
+        WHERE j.order_id=selected.order_id RETURNING j.order_id""",
+        dict(fleet=fleet, count=count),
     ).fetchall()
     for row in rows:
         # A repair is an immediate nudge to check for due work. A backed-up

@@ -122,6 +122,14 @@ When optional work reaches the local concurrency cap, support, comparisons and a
 
 **How do locations scale?** 100 riders at five seconds per fix average 20 writes per second. One upsert per rider keeps the hot data set proportional to riders. Server time defines the 60-second cutoff. Capture times, when available, reject old or reordered updates. The [earthdistance](https://www.postgresql.org/docs/current/earthdistance.html) extension converts positions to three-dimensional coordinates. An indexed bounding cube narrows the candidates before exact spherical distance, then rider UUID breaks ties. At 5,000 riders the analogous target is 1,000 writes per second. Benchmark WAL, index churn and pool saturation before splitting by city or moving candidate lookup to Redis GEO. Keep slot allocation transactional.
 
+## GPS updates and queue repair
+
+The quota and GPS upsert travel with BEGIN in a PostgreSQL pipeline. A failed queue publication rolls back the fix, quota and schedule. A stale or rejected fix cannot wake a job. An accepted fix checks the fleet's overdue and parked indexes before looking at slots. When repair is possible, the oldest overdue rows have priority. The parked scan can take only the remaining places. Both use SKIP LOCKED and the worker performs the actual assignment.
+
+The [fleet deadline index](migrations/003_fleet_due.sql) supports equality on fleet and a range on due time. The global due index still supports an unscoped local worker. A busy hosted database connection reuses its last successful health check for at most one second. No result or location data is cached. A recently checked connection can still fail during an operation. The normal transaction and retry rules apply.
+
+The API reports time to response headers in Server-Timing. This includes application admission and database access. Network transit, provider routing before the application, and streaming the body are outside this interval.
+
 ## Work per request
 
 - [GPS](tomato/tracking.py) and [ordinary polling](tomato/dispatch.py) apply the shared quota inside the statement that writes a fix or reads pending offers. A denied fix cannot refresh the rider. A successful fix only attempts to lock and wake jobs if there is spare capacity and eligible work. Queue repair and the fix commit together. Detailed polls use the same bucket.

@@ -1,5 +1,6 @@
 """Regression tests for query folding, eligibility pruning and grouped demand."""
 
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -15,7 +16,7 @@ from test_delivery import (
     take,
 )
 
-from tomato import dispatch, limits, pressure
+from tomato import core, dispatch, limits, pressure
 from tomato.core import RADIUS, SURGE_RADIUS, db, one
 
 api = test_delivery.api
@@ -118,3 +119,60 @@ def test_assignment_rollback_restores_job_offer_and_timeline(api):
             oid,
         )
     assert take(api, r, offer).is_success
+
+
+def test_recent_checkout_probe_expires_without_sliding(monkeypatch):
+    clock = SimpleNamespace(now=1.0)
+    monkeypatch.setattr(core, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    calls = []
+    monkeypatch.setattr(core.ConnectionPool, "check_connection", lambda conn: calls.append(clock.now))
+    c = SimpleNamespace(closed=False)
+    for clock.now in [1.0, 1.25, 1.99, 2.0]:
+        core.check_recent(c)
+    c.closed = True
+    clock.now = 2.1
+    core.check_recent(c)
+    core.check_recent(SimpleNamespace(closed=False))
+    assert calls == [1.0, 2.0, 2.1, 2.1]
+
+
+def test_gps_repair_rollback_includes_quota_and_fix(api, monkeypatch):
+    u, shop, (r,), _ = setup(api, n=1)
+    order = ready(api, u, shop)
+    monkeypatch.setitem(limits.BUDGETS, "gps", (1, 1))
+    with db() as c:
+        c.execute(
+            "UPDATE dispatch_jobs SET due='infinity',waiting=true WHERE order_id=%s", (order["id"],)
+        )
+
+    def fail(*args):
+        raise TimeoutError("Lost queue acknowledgement")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(dispatch, "publish", fail)
+        failed = api.post(f"/api/riders/{r['id']}/location", json=near, headers=headers(r))
+        assert failed.status_code == 503
+    with db() as c:
+        assert not one(c, "SELECT 1 FROM locations WHERE rider_id=%s", r["id"])
+        assert one(c, "SELECT 1 FROM dispatch_jobs WHERE order_id=%s AND NOT isfinite(due)", order["id"])
+    accepted = api.post(f"/api/riders/{r['id']}/location", json=near, headers=headers(r))
+    assert accepted.is_success and accepted.json()["updated"]
+    assert accepted.headers["Server-Timing"].startswith("app;dur=")
+    assert float(accepted.headers["Server-Timing"].split("=")[1]) >= 0
+
+
+def test_repair_fills_only_remaining_room_from_parked_jobs(api, monkeypatch):
+    u, shop, (r,), _ = setup(api, n=1)
+    first, second, lost = [UUID(ready(api, u, shop)["id"]) for _ in range(3)]
+    with db() as c:
+        c.execute(
+            "UPDATE dispatch_jobs SET waiting=true,due='infinity' WHERE order_id=ANY(%s)",
+            ([first, second],),
+        )
+        c.execute("UPDATE dispatch_jobs SET due=now()-interval '6 seconds' WHERE order_id=%s", (lost,))
+    published = []
+    monkeypatch.setattr(dispatch, "publish", published.append)
+    ping(api, r)
+    assert len(published) == 2 and set(published) == {lost, first}
+    with db() as c:
+        assert one(c, "SELECT 1 FROM dispatch_jobs WHERE order_id=%s AND NOT isfinite(due)", second)

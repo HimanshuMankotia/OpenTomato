@@ -23,6 +23,15 @@ ISSUER = "opentomato"
 AUD = "tomato-api"
 
 
+def check_recent(c):
+    """Verify a hosted connection at most once per second while it stays busy."""
+    last = getattr(c, "_tomato_verified", None)
+    if last is not None and not c.closed and time.monotonic() - last < 1.0:
+        return
+    ConnectionPool.check_connection(c)
+    c._tomato_verified = time.monotonic()
+
+
 def db():
     global _pool
     with _lock:
@@ -35,7 +44,7 @@ def db():
                 timeout=12,
                 kwargs={"row_factory": dict_row, "prepare_threshold": None, "connect_timeout": 10},
                 open=True,
-                check=ConnectionPool.check_connection if HOSTED else None,
+                check=check_recent if HOSTED else None,
             )
     return _pool.connection()
 

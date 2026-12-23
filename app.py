@@ -51,6 +51,7 @@ def failure(req, status, code, message):
 
 @app.middleware("http")
 async def trace(req: Request, call_next):
+    started = time.perf_counter()
     req.state.rid = uuid4().hex
     try:
         if int(req.headers.get("content-length", "0")) > 131072:
@@ -62,6 +63,9 @@ async def trace(req: Request, call_next):
     res.headers["X-Request-ID"] = req.state.rid
     if req.url.path.startswith("/api/"):
         res.headers["Cache-Control"] = "private, no-store, no-transform"
+        # Stop at response headers. Long-lived tracking streams continue afterwards.
+        elapsed = (time.perf_counter() - started) * 1000
+        res.headers["Server-Timing"] = f"app;dur={elapsed:.1f}"
     return res
 
 

@@ -6,14 +6,10 @@ from .geo import dest, distance, pickup
 from .limits import BUDGET_SQL, budget_args, check_budget
 from .routing import HANDOFF, length, remaining, travel
 
-
-def ping(c, u, p):
-    # Serialize just this rider's fixes, not position writes across the fleet.
-    row = one(
-        c,
-        "WITH budget AS ("
-        + BUDGET_SQL
-        + """), fix AS (
+PING_SQL = (
+    "WITH budget AS ("
+    + BUDGET_SQL
+    + """), fix AS (
         INSERT INTO locations AS l(rider_id,lat,lng,seen,captured)
         SELECT %s,%s,%s,clock_timestamp(),coalesce(%s,clock_timestamp())
         FROM budget WHERE budget.retry_after=0 AND coalesce(%s::timestamptz,now()) BETWEEN now()-interval '60 seconds' AND now()+interval '10 seconds'
@@ -24,18 +20,25 @@ def ping(c, u, p):
               extract(epoch from excluded.seen-l.seen))
             WHEN excluded.seen-l.seen>=interval '60 seconds' THEN NULL ELSE l.speed END,
         seen=excluded.seen,captured=excluded.captured,lat=excluded.lat,lng=excluded.lng
-        WHERE excluded.captured>l.captured RETURNING seen,
-          EXISTS (SELECT FROM slots s WHERE s.rider_id=l.rider_id
-            AND NOT EXISTS (SELECT FROM offers f WHERE f.rider_id=s.rider_id AND f.slot=s.slot
-              AND (f.state='ACCEPTED' OR
-                (f.state='PENDING' AND f.expires_at>clock_timestamp())))) AS has_space)
+        WHERE excluded.captured>l.captured RETURNING seen)
         SELECT budget.retry_after, fix.seen,
-            CASE WHEN fix.has_space THEN EXISTS(
-                SELECT FROM dispatch_jobs WHERE fleet=%s AND (
-                  due<=statement_timestamp()-interval '5 seconds'
-                  OR (waiting AND due>statement_timestamp()+interval '1 second'))
-            ) ELSE false END AS should_wake
-        FROM budget LEFT JOIN fix ON true""",
+          CASE WHEN fix.seen IS NULL THEN false
+          WHEN EXISTS (SELECT FROM dispatch_jobs WHERE fleet=%s
+                       AND due<=statement_timestamp()-interval '5 seconds')
+            OR EXISTS (SELECT FROM dispatch_jobs WHERE fleet=%s AND waiting
+                       AND due>statement_timestamp()+interval '1 second')
+          THEN EXISTS (
+              SELECT FROM slots s WHERE s.rider_id=%s
+              AND NOT EXISTS (SELECT FROM offers f WHERE f.rider_id=s.rider_id AND f.slot=s.slot
+                AND (f.state='ACCEPTED' OR
+                  (f.state='PENDING' AND f.expires_at>clock_timestamp()))))
+          ELSE false END AS should_wake
+        FROM budget LEFT JOIN fix ON true"""
+)
+
+
+def ping(c, u, p):
+    args = (
         *budget_args("gps", u.id),
         u.id,
         p.lat,
@@ -44,7 +47,14 @@ def ping(c, u, p):
         p.captured_at,
         SPEED,
         u.fleet,
+        u.fleet,
+        u.id,
     )
+    # Send BEGIN and the fix together. Keep the transaction open for any
+    # repair so a failed publish still rolls back both the fix and its quota.
+    with c.pipeline():
+        result = c.execute(PING_SQL, args)
+    row = result.fetchone()
     check_budget(row)
     if row["should_wake"]:
         # Expired reservations can trigger repair. Only the worker can actually reuse a slot.
