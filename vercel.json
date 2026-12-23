@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "if [ \"$VERCEL_ENV\" = production ]; then python -m scripts.migrate; fi",
+  "buildCommand": "if [ \"$VERCEL_ENV\" = production ]; then python -m scripts.release_probe; fi",
   "regions": ["iad1"],
   "headers": [
     {"source": "/(.*)", "headers": [
