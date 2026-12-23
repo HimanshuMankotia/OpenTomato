@@ -1,0 +1,54 @@
+{
+  "orders": 300,
+  "riders": 100,
+  "restaurants": 1,
+  "multi_restaurant_riders": 0,
+  "submission_seconds": 123.941,
+  "server_intake_span_s": 122.683,
+  "server_placed_to_last_ready_s": 123.589,
+  "server_max_placement_gap_s": 8.615,
+  "pacing": "uniform",
+  "budget_seconds": 120.0,
+  "within_budget": false,
+  "last_launch_seconds": 119.608,
+  "final_drain_seconds": 4.332,
+  "create_to_ready_p95_ms": 9493,
+  "hedge_enabled": false,
+  "transport": {
+    "request_sends": {
+      "fresh": 144,
+      "reused": 6699
+    },
+    "pool_wait_p95_ms": 1576,
+    "connect_p95_ms": 269,
+    "response_p95_ms": 348,
+    "hedges_scheduled": {},
+    "hedge_requests": {},
+    "attempt_failures": {
+      "SocketTimeoutError": 108
+    },
+    "hedge_wins": {}
+  },
+  "peak_occupancy_violations": 0,
+  "assignment_events": 200,
+  "states": {
+    "ASSIGNED": 200,
+    "SEARCHING": 100
+  },
+  "max_load": 2,
+  "gps_writes": 2498,
+  "gps_p95_ms": 6582,
+  "ready_to_accept_p95_ms": 3746,
+  "unique_assignments": 200,
+  "transport_retries": {
+    "SocketTimeoutError": 108
+  },
+  "retries_by_operation": {
+    "set_status.SocketTimeoutError": 4,
+    "location.SocketTimeoutError": 69,
+    "offers.SocketTimeoutError": 24,
+    "payment.SocketTimeoutError": 3,
+    "create_order.SocketTimeoutError": 7,
+    "accept.SocketTimeoutError": 1
+  }
+}

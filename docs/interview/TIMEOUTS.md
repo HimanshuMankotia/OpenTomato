@@ -4,12 +4,12 @@
 
 **How did you isolate the failure?**
 
-I traced connection reuse, queue time and sends. Two waves each occupied all 36 pooled connections. Fresh health and static requests succeeded during both waves. That isolated a shared transport stall. On a later [uniform repeat](../BENCHMARKS.md#7-uniform-hosted-backend-comparison), all 36 pooled reads timed out. Vercel recorded 57 successful queue callbacks and zero public API requests during five seconds of the gap. I cannot identify the exact failing network hop.
+I sampled the [Windows TCP counters](https://learn.microsoft.com/en-us/windows/win32/api/mstcpip/ns-mstcpip-tcp_info_v0). Across [four initial waves](../BENCHMARKS.md#8-tcp-stalls-and-gps-latency) and [one repeat](../BENCHMARKS.md#windows-repeat-on-the-same-release), every reused socket had outstanding bytes and a new TCP timeout episode. Retransmitted bytes grew by five times the outstanding amount. The pool had exactly 36 connections, so later requests queued until the eight-second read timeout released capacity. I could identify the stall, but neither the failing hop nor the direction of loss.
 
-**How do you keep orders moving?**
+**What happens on retry?**
 
-I reserve nine connections for one delayed, replay-safe duplicate per slow operation. The trigger tracks recent p95 latency. A successful copy releases the caller and cancels outstanding work. I preserve order keys, payment bytes and GPS capture times. Provisioning runs once. The trade-off is extra traffic.
+I preserve checkout keys, payment bytes and GPS capture times. I read back an ambiguous status or payment. The uniform comparison disables speculative copies and counts every ordinary retry. The optional adaptive client can send a delayed duplicate for replay-safe operations. That costs extra traffic.
 
 **Why did the last response miss two minutes?**
 
-Uniform pacing left 400 ms for four dependent requests. I reserve recent p95 completion time plus its spread above the median and divide the remaining time across pending launches. Sorting a fixed window of w observations takes O(w log w) time and O(w) space. The measured interval still includes the last READY response.
+Uniform pacing leaves 400 ms for four dependent requests. The optimized Windows run spent about 1.02 seconds outside the measured handlers on the last order alone. The Vercel client finished the same four calls in 177 ms. I count the final response and report [checkout work](CHECKOUT.md) separately from transport time.

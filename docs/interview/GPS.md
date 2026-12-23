@@ -2,7 +2,7 @@
 
 **How did you separate the causes?**
 
-I timed each fix from the first attempt, then measured time before send and time after send. A burst of 100 initial fixes shares 36 connections. A stalled connection also queues other riders. In one trace, 2,151 moving fixes outside the stall and recovery window had a p95 of 309 ms. The overall p95 including startup and retries was 1,019 ms.
+I timed each fix from its first attempt. The [Windows p95](../BENCHMARKS.md#windows-repeat-on-the-same-release) rose from 1,052 to 1,482 ms. There were 30 more fixes over one second. Seven came from startup, 14 from additional retries and nine from additional queued fixes. The second stall arrived after riders had filled their slots and stopped polling, leaving more GPS writes exposed. Successful GPS handler p95 changed from 15.1 to 15.2 ms.
 
 **What did the backend waste?**
 
@@ -14,4 +14,4 @@ In [dispatch.py](../../tomato/dispatch.py) I claim the oldest overdue jobs, then
 
 **Can an index fix 36 timeouts?**
 
-I saw every connection in a full pool enter TCP retransmission timeout. The server cannot acknowledge an HTTP operation it never receives. I use the application timing in [app.py](../../app.py) and the connection counters together to distinguish that failure from a slow query.
+No. The index reduced median shared buffer hits from 50 to 15 in a local case with 759 unrelated jobs. I used [app.py](../../app.py) to time the successful handlers and [socket counters](TIMEOUTS.md) to diagnose the missing responses. A timeout alone cannot tell me whether an operation committed.

@@ -2,13 +2,27 @@
 
 The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
 
+## December 24, 2026 · Order writes and uniform pacing
+
+The [checkout release](https://github.com/HimanshuMankotia/OpenTomato/commit/656d2e1) passed 96 tests on local PostgreSQL 19 in 25.75 seconds and [PostgreSQL 17 in CI](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/51435304318) in 10.20 seconds. [New regression tests](../tests/test_backend.py) compared create, ACCEPTED and READY responses with immediate reads. Sixteen concurrent READY requests produced one success, one job, one publication and one event. A late payment on a cancelled order produced one review event and kept the order unpaid. The existing concurrent checkout, webhook and lost queue acknowledgement checks also passed.
+
+On the [fixed local workload](BENCHMARKS.md#9-checkout-through-ready) SQL calls through READY fell from 14 to 9 per new order. On a [Vercel build client](BENCHMARKS.md#hosted-client-comparison), the last response arrived at 119.778 s. The previous build measured 120.029 s. Both runs used uniform pacing, no hedges, 300 orders, 100 moving riders, a separate HTTPS client and the production API. Both verified 200 unique assignments, 100 waiting orders, maximum load two and zero retries. GPS p95 changed from 91 to 102 ms. The build probe was removed in 839ed61, which has the same tree as the measured release.
+
+On the [Windows repeat](BENCHMARKS.md#windows-repeat-on-the-same-release) using the same code, the last response arrived at 120.711 s. All 36 socket timeouts recovered on ordinary retries. The same correctness checks passed. GPS p95 rose from 1,052 to 1,482 ms. Thirty more fixes took over one second, including 14 additional retries.
+
 ## December 24, 2026 · Forecast evidence and geographic reserve
+
+On deployed revision 5d846c2 the hosted bonus walkthrough observed a 4,453 m expanded offer, a 111 m standard offer, an estimated 38.46% shared trip saving and a private additional delay. Support rate limiting returned 429 on request 17. The four independent deliveries completed. The hosted comparison ran at 1366 and 390 pixels. Physical phone GPS remains unverified.
 
 All 93 tests passed locally on PostgreSQL 19 in 26.30 seconds. The coverage regression used three waiting orders and two slots shared by the destination and donor circles. The shared slots could serve the destination. The donor could lend only after those slots were removed from its supply count and the remaining slots covered its own demand, error and spare. Two READY arrivals in the same historical interval produced no forecast. Moving one arrival to a distinct interval enabled the forecast. Existing regressions exercised both drop orders and the normal and extended radius limits.
 
 The offline 30-run route lab reproduced 900.68 delivery km per 300 orders for solo trips, 964.80 for blind consecutive pairing and 688.50 for optimal guarded pairing in groups of ten. Blind pairing exceeded the added-delay limit in 3,798 of 4,500 attempts. The independent fleet replay reproduced the 30-seed distance and wait trade-off, plus the [opposite-demand counterexample](BENCHMARKS.md#mean-of-30-runs-per-policy). These are synthetic estimates. The browser comparison passed at desktop and mobile widths with two seeds and wider search toggled.
 
 The production build now applies migrations without running a load test. The single-use Vercel build probe and its extra runtime dependency were removed after the probe commit. The configured live migration sequence ends at `003_fleet_due.sql`.
+
+## December 23, 2026 · GPS and transport evidence
+
+The [fleet deadline release](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/51346879856) passed 93 tests locally and in CI, including mixed-priority job repair, GPS rollback on publication failure and expiry of the one-second database connection check. The hosted build confirmed the index was valid. In two [Windows traces](BENCHMARKS.md#8-tcp-stalls-and-gps-latency) all 144 failed attempts across four waves showed TCP retransmission timeouts. GPS p95 on the optimized release measured 1,052 ms including startup and retries, compared with 15.1 ms inside successful application calls.
 
 ## December 23, 2026 - Backend workload
 

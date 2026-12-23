@@ -1,6 +1,6 @@
 # Reproduce the dispatch measurements
 
-23 December 2026 · [Run a comparison](https://opentomato.vercel.app/compare.html) · [Full test record](TEST_RESULTS.md) · [Policy and rollout](BONUS.md)
+24 December 2026 · [Run a comparison](https://opentomato.vercel.app/compare.html) · [Full test record](TEST_RESULTS.md) · [Policy and rollout](BONUS.md)
 
 **What the experiments show.** Across 30 generated dinner rushes, pairing alone reduced mean distance per order by 11.4%. Adding wider search shortened waits further, with longer journeys than standard dispatch in 19 of 30 runs. The HTTP tests below separately measure real responses, locks and capacity. No test measures real courier mileage, market share or all-day reliability.
 
@@ -214,3 +214,103 @@ All three cohorts had exactly one PLACED and one READY per order, 200 distinct a
 **Why exactly 36 timeouts?** The repeat lost progress on all 36 reused connections. The failed attempts sent headers during a 1.465 s window with zero recorded queue wait. They covered 30 GPS writes, three creates, one payment and two status changes. Later operations waited up to 6.70 s to send. All three retried creates returned HTTP 201, so the earlier attempts had not already committed those orders. Ordinary retries recovered every operation.
 
 Vercel request timestamps show a gap from 18:30:28.68 to 18:30:36.84 IST between order creations, consistent with the 8.14 s gap in PLACED events. From 18:30:30 to 18:30:35, all 57 logged requests were worker callbacks with HTTP 204 and none were public API calls. A separate queue callback returned HTTP 500 at 18:30:01 when another consumer already held the message. That occurred inside the queue client before dispatch logic ran. The data support a stall on the path from the client to logged API traffic. They do not pinpoint the failing network component. The database changes leave this risk unresolved.
+
+## 8. TCP stalls and GPS latency
+
+On December 23 the Windows client repeated the section 7 schedule against the public API. A local observer sampled only the simulator's own sockets, measured send and response times and recorded aggregate server timings. It sent no traffic. A separate Vercel build used the same simulator over HTTPS against the already live release. The build health check reported iad1 to iad1. Windows responses reported bom1 to iad1. The linked reports contain aggregate results only.
+
+| Measurement | [Windows control](benchmarks/windows-d71a162.json) | [Windows optimized](benchmarks/windows-f433208.json) | [Vercel client](benchmarks/vercel-f433208.json) |
+| --- | ---: | ---: | ---: |
+| Backend revision | d71a162 | f433208 | f433208 |
+| Last launch (s) | 119.608 | 119.608 | 119.602 |
+| Final drain (s) | 4.332 | 1.376 | 0.427 |
+| Elapsed through final READY response (s) | 123.941 | 120.984 | 120.029 |
+| First to last PLACED (s) | 122.683 | 119.588 | 119.717 |
+| First PLACED to last READY (s) | 123.589 | 120.699 | 119.993 |
+| Longest gap between placements (s) | 8.615 | 8.340 | 0.506 |
+| Create through READY p95 (ms) | 9493 | 4844 | 305 |
+| GPS writes | 2498 | 2463 | 2443 |
+| GPS p95 (ms) | 6582 | 1052 | 91 |
+| READY request to rider acceptance p95 (ms) | 3746 | 2898 | 1309 |
+| Socket timeouts and ordinary retries | 108 | 36 | 0 |
+
+All three runs verified one PLACED and READY per order, 200 unique assignments, 100 searching, maximum load two and zero capacity violations. All three missed the client deadline. The first hosted-client result came from the [74a2ba0 build](https://github.com/HimanshuMankotia/OpenTomato/blob/74a2ba0/scripts/release_probe.py) against f433208. The build also verified that the fleet index was valid. Server event spans omit the beginning and end of the client interval.
+
+**Why 36?** Four waves of 36 occupied every connection in the pool, three in the control and one after the change. For all 144 failed attempts the last sample showed 485 to 760 bytes still unacknowledged, a positive send window, one additional timeout episode and a retransmitted byte count that grew by five times the outstanding bytes. [Microsoft documents the TCP counters here](https://learn.microsoft.com/en-us/windows/win32/api/mstcpip/ns-mstcpip-tcp_info_v0). No observer interval exceeded 250 ms. On f433208 the 36 sends spanned 641 ms on reused connections. The eight-second read timeout forced 16 GPS writes, 16 polls, two creates, one payment and one status change to retry. Waiting requests could not get a socket. The earlier section 7 gap is consistent with this mechanism, although that run lacked TCP counters. The traces cannot identify the physical hop or distinguish lost request data from lost acknowledgements. The difference in wave count cannot be credited to the SQL changes.
+
+**Why GPS p95 rose.** On f433208, 127 of 2,463 completed GPS fixes took over one second. Fifty came from the initial 100 simultaneous fixes. The other 77 fell in the stall and recovery window, 55.45 to 67.2 seconds on the observer clock. Including retries, moving fixes alone had a p95 of 432 ms. The 2,176 moving fixes outside recovery had a p95 of 310 ms. The reported 1,052 ms includes every fix. The earlier 970 ms run lacks the detailed trace required to split its costs.
+
+Across successful final GPS attempts, p95 before send was 628 ms, p95 after send was 305 ms and p95 application time was 15.1 ms. Percentiles need not refer to the same fix. [app.py](../app.py) times application entry through response headers, excluding platform admission and network delivery. Failed attempts have no response timing.
+
+**What the backend saved.** With 759 jobs belonging to other fleets, 24 local PostgreSQL 19 fixes without work for their own fleet went from a median 50 shared buffer hits to 15. The [fleet index](../migrations/003_fleet_due.sql) and waiting index let the database skip the slot and offer checks. This measures a 70% reduction in buffer hits for that case. Execution time also depends on planning, contention and transport.
+
+**Why the Windows deadline was missed.** The stall had ended before the last launch. The final four requests took 566, 250, 265 and 293 ms, with 80.1 ms of combined application time. Roughly 1.30 s elapsed outside the measured handlers. Even the smallest observed non-handler times for each operation summed to 885 ms, compared with 400 ms available at the scheduled last launch. That comparison describes this route only.
+
+## 9. Checkout through READY
+
+On December 24, [profile_backend.py](../scripts/profile_backend.py) ran the same 220 orders before and after the [checkout change](https://github.com/HimanshuMankotia/OpenTomato/commit/656d2e1) on local PostgreSQL 19. The count includes the quota calls. It excludes protocol messages and statements internal to the database. Each duration includes TestClient overhead.
+
+| Operation | SQL calls before / after | Median ms before / after | p95 ms before / after |
+| --- | ---: | ---: | ---: |
+| New order | 3 / 2 | 13.57 / 12.01 | 18.19 / 16.03 |
+| Signed payment | 2 / 1 | 9.73 / 9.22 | 13.26 / 12.16 |
+| ACCEPTED | 4 / 3 | 13.71 / 13.10 | 18.13 / 16.95 |
+| READY | 5 / 3 | 14.21 / 13.49 | 18.96 / 17.24 |
+
+The four operations required 3,080 calls before and 1,980 after, a 35.7% reduction. The local worker still used ten calls per successful dispatch and its median rose from 16.36 to 17.88 ms. This single sequential profile measures one workload. It does not isolate database contention or the time to publish to the hosted queue.
+
+### Hosted client comparison
+
+The same [one-time client](https://github.com/HimanshuMankotia/OpenTomato/blob/36f40f5/scripts/release_probe.py) ran from a Vercel build against the previous production release over the public HTTPS API. The [first build](https://vercel.com/plusminus1/opentomato/2ZWxQm9qY2ywGy6aJg7H4zaKaN6L) and [repeat build](https://vercel.com/plusminus1/opentomato/4yv2FEuwjqBYUSyXrMv1PjNv6hqa) require project access. The linked aggregate reports were transcribed from the build logs. Both use 300 orders over 120 seconds, one kitchen, 100 moving riders, uniform launches, no hedging, normal retries enabled and a health route of iad1 to iad1.
+
+| Measurement | [Dec 23, f433208](benchmarks/vercel-f433208.json) | [Dec 24, 656d2e1](benchmarks/vercel-656d2e1.json) |
+| --- | ---: | ---: |
+| Last launch (s) | 119.602 | 119.601 |
+| Final drain (s) | 0.427 | 0.177 |
+| **Elapsed through last READY response (s)** | **120.029** | **119.778** |
+| First to last PLACED (s) | 119.717 | 119.573 |
+| First PLACED to last READY (s) | 119.993 | 119.689 |
+| Longest gap between placements (s) | 0.506 | 0.525 |
+| Create through READY p95 (ms) | 305 | 291 |
+| GPS writes | 2443 | 2436 |
+| GPS p95 (ms) | 91 | 102 |
+| READY request to acceptance p95 (ms) | 1309 | 1305 |
+| Socket timeouts / retries / hedges | 0 / 0 / 0 | 0 / 0 / 0 |
+
+The repeat finished 222 ms inside the deadline. Both cohorts verified one PLACED and READY per order, 200 unique assignments, 100 still searching, maximum load two and zero capacity violations. The simulator holds all accepted orders open. The submission timer runs through the last READY response, with assignment and history validation afterwards.
+
+GPS p95 increased 11 ms between these two builds. Neither had a timeout. The build logs lack per-fix timings, so the cause of this smaller change is unknown. A separate forecast change also landed between releases. One sample per revision cannot attribute the 250 ms change in final drain solely to the checkout optimization or guarantee the same result from another region.
+
+### Windows repeat on the same release
+
+The [December 24 Windows repeat](benchmarks/windows-839ed61.json) hit the public endpoint after the temporary build client was removed. Commit 839ed61 has an identical Git tree to 656d2e1. All successful responses used bom1 to iad1. The driver, 36 connections, eight-second read timeout, uniform spacing and disabled hedging were unchanged. The result was **120.711 s** through the final READY response. All 300 orders reached READY once, 200 held distinct assignments, 100 waited and no rider exceeded two.
+
+| Measurement | f433208 | 839ed61 |
+| --- | ---: | ---: |
+| Client through READY (s) | 120.984 | 120.711 |
+| First to last PLACED (s) | 119.588 | 119.590 |
+| First PLACED to final READY (s) | 120.699 | 120.412 |
+| Application create p95 (ms) | 20.73 | 13.41 |
+| Application payment p95 (ms) | 16.51 | 7.42 |
+| Application ACCEPTED p95 (ms) | 22.71 | 19.00 |
+| Application READY p95 (ms) | 160.18 | 270.80 |
+| Application GPS p95 (ms) | 15.1 | 15.2 |
+| Client GPS p95 including retries (ms) | 1052 | 1482 |
+| Client create through READY p95 (ms) | 4844 | 5425 |
+| READY event to first offer p95 (ms) | 483.32 | 383.02 |
+| READY event to assignment p95 (ms) | 2499.95 | 2128.64 |
+| Client READY request to rider acceptance p95 (ms) | 2898 | 2495 |
+
+The last launch at 119.603 s left about 397 ms. Its four requests took 260, 247, 298 and 301 ms. The application accounted for 87.2 ms in total. Roughly 1.02 s fell outside those handlers. The stall ended before that launch. READY handler p95 worsened despite a lower median of 47.85 ms versus 51.8 ms. All 20 successful READY calls above 160 ms preceded the stall. The aggregated handler timer cannot separate broker time from database and scheduling time.
+
+**Why the Windows GPS tail grew again.** All 36 distinct reused sockets showed a new TCP timeout episode and retransmitted five times their outstanding byte count. The sends ran from 103.13 to 104.85 s on the observer clock. At this point the riders had filled their slots and finished polling. Thirty GPS calls, four creates, one payment and one READY timed out and retried. On f433208 the earlier stall hit 16 GPS calls and 16 polls.
+
+| GPS fixes over one second | f433208 | 839ed61 |
+| --- | ---: | ---: |
+| Initial 100 fixes | 50 | 57 |
+| Moving fixes that retried | 16 | 30 |
+| Moving fixes without retry that waited over 500 ms to send | 61 | 70 |
+| Other moving fixes | 0 | 0 |
+| Total | 127 of 2463 | 157 of 2450 |
+
+The repeat had 30 more slow fixes. All 100 slow moving fixes began during the incident window, defined from one second before the first affected send until two seconds after the last timeout. The other 2,125 moving fixes had a p95 of 325 ms. The overall p95 includes all 2,450 fixes. These results explain why the client tail worsened even with nearly identical GPS handler p95. They also show why the passing Vercel client result cannot be generalized to this route.

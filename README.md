@@ -8,7 +8,7 @@ OpenTomato dispatches paid food orders to nearby riders. Every active offer rese
 
 Each answer links to the implementation and explains one decision, its cost and the failure cases.
 
-[Nearest rider and locks](docs/interview/NEAREST_RIDER.md) | [Route feasibility](docs/interview/BATCHING.md) | [Bitmask matching](docs/interview/MATCHING.md) | [Surge prediction](docs/interview/SURGE.md) | [Overload](docs/interview/OVERLOAD.md) | [Private ETA](docs/interview/TRACKING.md) | [Comparative replay](docs/interview/REPLAY.md) | [Timeout recovery and pacing](docs/interview/TIMEOUTS.md) | [Backend query cost](docs/interview/BACKEND.md) | [GPS latency and repair](docs/interview/GPS.md)
+[Nearest rider and locks](docs/interview/NEAREST_RIDER.md) | [Route feasibility](docs/interview/BATCHING.md) | [Bitmask matching](docs/interview/MATCHING.md) | [Surge prediction](docs/interview/SURGE.md) | [Overload](docs/interview/OVERLOAD.md) | [Private ETA](docs/interview/TRACKING.md) | [Comparative replay](docs/interview/REPLAY.md) | [Timeout recovery and pacing](docs/interview/TIMEOUTS.md) | [Backend query cost](docs/interview/BACKEND.md) | [GPS latency and repair](docs/interview/GPS.md) | [Checkout and READY](docs/interview/CHECKOUT.md)
 
 ## Inspect the dispatch decision
 
@@ -73,7 +73,7 @@ Use Python 3.13, [uv](https://docs.astral.sh/uv/) and an empty PostgreSQL 17+ da
 2. Run `uv sync --locked`, then `uv run python -m scripts.dev`. It applies versioned migrations and starts four consumers and Uvicorn. Open [localhost](http://127.0.0.1:8000) or [local Swagger](http://127.0.0.1:8000/docs).
 3. For separate services, run `uv run python -m scripts.migrate` once, then `uv run uvicorn app:app` and `uv run python -m tomato.dispatch` in separate terminals.
 
-For Vercel, connect the repository using the FastAPI preset and a pooled Neon connection as `DATABASE_URL`. Apply migrations with a direct connection before deploying. Set production secrets and the evaluation flag on the project. The private subscriber in `pyproject.toml` consumes the `opentomato-dispatch` topic using the deployment identity. Static assets live under `public/`. No open web worker endpoint or in-memory shared state is required.
+For Vercel, connect the repository using the FastAPI preset and a pooled Neon connection as `DATABASE_URL`. Set production secrets and the evaluation flag on the project. The production build runs [migrate.py](scripts/migrate.py) once per deployment to apply pending migrations. Ensure the build database role can apply them, or first apply them with a direct connection. Preview builds skip this step. The private subscriber in `pyproject.toml` consumes the `opentomato-dispatch` topic using the deployment identity. Static assets live under `public/`.
 
 ### Delivery time settings
 
@@ -143,7 +143,9 @@ An admin can inspect `GET /api/ops/coverage/{id}` for the pickup's shortage, fiv
 
 ## Measurements and limits
 
-**Uniform pacing with no hedging.** The backend comparison recorded READY-to-first-offer p95 of 145.47 ms before and 127.65 and 120.64 ms after. Each run delivered 200 unique assignments with no double assignment. The two new runs took **125.122 s** and **120.793 s** through the last READY response. Both missed 120 seconds. The second reproduced a stall on all 36 pooled connections. [Full results, including GPS and retry costs](docs/BENCHMARKS.md#7-uniform-hosted-backend-comparison).
+**Uniform pacing with no hedging.** A [Vercel build client](docs/BENCHMARKS.md#hosted-client-comparison) using the public API measured **119.778 s** through the last READY response, down from **120.029 s**. It launched order 300 at 119.601 s. The 100 riders held 200 unique assignments and 100 orders waited at capacity. Both runs had zero retries and zero capacity violations. Checkout p95 went from 305 to 291 ms. GPS p95 rose from 91 to 102 ms. Both clients ran in the backend region. Other network paths can exceed the deadline.
+
+The [Windows repeat on identical backend code](docs/BENCHMARKS.md#windows-repeat-on-the-same-release) took **120.711 s**, missing by 711 ms. A [TCP stall](docs/BENCHMARKS.md#8-tcp-stalls-and-gps-latency) occupied all 36 pooled sockets mid-run. The final order started after recovery and still needed 1.107 s. GPS p95 measured 1,482 ms from the client and 15.2 ms inside successful handlers.
 
 Two hosted 300-order runs with the updated simulator completed through the last READY response in **117.483 s** and **119.754 s**. Both had zero socket timeouts and no ordinary retries. The first used 54 extra requests to recover slow operations. The second used none. Each produced 200 unique assignments and 100 waiting orders. This measures an adaptive client against the same application, with the final order launched earlier. [See the full timing comparison](docs/BENCHMARKS.md#5-why-36-requests-timed-out).
 
@@ -170,6 +172,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 23, 2026 | Codex profiled the backend, pruned rider searches, grouped demand and combined transactional writes. | [Interview answer](docs/interview/BACKEND.md), [local profile](scripts/profile_backend.py) and [regressions](tests/test_backend.py) |
 | Dec 23, 2026 | Codex traced TCP retransmissions, indexed fleet deadlines, bounded queue repair and tested GPS rollback. | [GPS interview notes](docs/interview/GPS.md) and [regressions](tests/test_backend.py) |
 | Dec 24, 2026 | Codex reran the route lab, tested overlapping rider coverage, tightened the minimum forecast evidence and retired the one-time workload from production builds. | [Surge interview notes](docs/interview/SURGE.md) and [benchmark results](docs/BENCHMARKS.md) |
+| Dec 24, 2026 | Codex compared TCP counters with application latency, combined order writes, tested races and repeated the temporary hosted-client check. | [Checkout notes](docs/interview/CHECKOUT.md) and [hosted evidence](docs/BENCHMARKS.md#8-tcp-stalls-and-gps-latency) |
 
 `AI_MODEL=local` uses a small English multinomial Naive Bayes model. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. No model can supply order IDs or write statuses. The response is rendered from authenticated data. Unconfirmed delay causes return UNKNOWN. To opt into a gateway model, configure a tool-capable model ID and an authorized gateway account. Only the question and tool definitions leave the app in that mode. Avoid personal details in questions.
 
