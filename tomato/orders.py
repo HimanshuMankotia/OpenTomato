@@ -9,8 +9,8 @@ from uuid import uuid4
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
-from .core import Error, one, require, token
-from .dispatch import enqueue, release
+from . import dispatch
+from .core import Error, one, require, standalone, token
 from .models import Payment
 
 
@@ -41,7 +41,7 @@ def actors(c, body):
     return out
 
 
-def create(c, u, b, key):
+def create(u, b, key):
     u.check("customer")
     require(b.customer_id in (None, u.id), 403, "FORBIDDEN", "Cannot order for another customer.")
     payload = b.model_dump(mode="json")
@@ -49,8 +49,7 @@ def create(c, u, b, key):
     # Use one statement for the pickup lookup, insertion and initial event.
     # ON CONFLICT can see an uncommitted rival invisible to this statement's
     # snapshot. A losing writer reads the committed fingerprint separately.
-    row = one(
-        c,
+    row = standalone(
         """WITH shop AS (
             SELECT id,lat,lng FROM actors WHERE id=%s AND role='restaurant' AND fleet=%s
         ), created AS (
@@ -59,11 +58,12 @@ def create(c, u, b, key):
             SELECT %s,customer.id,shop.id,%s,%s,%s,%s,shop.lat,shop.lng,
                 coalesce(%s,customer.lat),coalesce(%s,customer.lng),%s
             FROM shop CROSS JOIN actors customer WHERE customer.id=%s
-            ON CONFLICT(customer_id,idempotency_key) DO NOTHING RETURNING id
+            ON CONFLICT(customer_id,idempotency_key) DO NOTHING RETURNING *
         ), logged AS (
-            INSERT INTO events(order_id,event) SELECT id,'PLACED' FROM created RETURNING order_id
+            INSERT INTO events(order_id,event) SELECT id,'PLACED' FROM created RETURNING id,event,at
         )
-        SELECT EXISTS(SELECT FROM shop) AS found,(SELECT order_id FROM logged) AS id""",
+        SELECT o.*,false AS surge,jsonb_build_array(to_jsonb(e)) AS timeline
+        FROM shop LEFT JOIN created o ON true LEFT JOIN logged e ON true""",
         b.restaurant_id,
         u.fleet,
         u.fleet,
@@ -76,11 +76,11 @@ def create(c, u, b, key):
         b.prep_minutes,
         u.id,
     )
-    require(row["found"], 404, "RESTAURANT_NOT_FOUND", "Restaurant not found in this fleet.")
+    require(row, 404, "RESTAURANT_NOT_FOUND", "Restaurant not found in this fleet.")
     if row["id"] is not None:
-        return row["id"], True
-    orig = one(
-        c, "SELECT id,fingerprint FROM orders WHERE customer_id=%s AND idempotency_key=%s", u.id, key
+        return row, True
+    orig = standalone(
+        "SELECT id,fingerprint FROM orders WHERE customer_id=%s AND idempotency_key=%s", u.id, key
     )
     require(
         orig["fingerprint"] == fingerprint,
@@ -88,11 +88,19 @@ def create(c, u, b, key):
         "IDEMPOTENCY_CONFLICT",
         "Key already used with different order data.",
     )
-    return orig["id"], False
+    return orig, False
 
 
 def transition(c, u, oid, status):
-    o = one(c, "SELECT * FROM orders WHERE id=%s FOR UPDATE", oid)
+    # Send BEGIN with the lock. The following statement gets a new snapshot
+    # so it includes events committed while waiting for this order.
+    with c.pipeline():
+        locked = c.execute(
+            """SELECT id,fleet,customer_id,restaurant_id,rider_id,status,paid
+               FROM orders WHERE id=%s FOR UPDATE""",
+            (oid,),
+        )
+    o = locked.fetchone()
     require(o and u.owns(o), 404, "ORDER_NOT_FOUND", "Order not found.")
     before = o["status"]
     if status == "CANCELLED":
@@ -103,7 +111,7 @@ def transition(c, u, oid, status):
         }
         require(before in cancel, 409, "INVALID_TRANSITION", "Cancellation is closed.")
         u.check(*cancel[before])
-        release(c, o)
+        dispatch.release(c, o)
     else:
         previous = {
             "ACCEPTED": "PLACED",
@@ -119,16 +127,42 @@ def transition(c, u, oid, status):
             f"Cannot move from {before} to {status}.",
         )
         require(o["paid"], 409, "PAYMENT_REQUIRED", "Verify payment before accepting the order.")
-        if status == "READY":
-            enqueue(c, o)
+        if status in ("ACCEPTED", "READY"):
+            return kitchen_change(c, oid, status)
         if status == "DELIVERED":
-            release(c, o)
+            dispatch.release(c, o)
     c.execute(
         """WITH changed AS (
            UPDATE orders SET status=%s,updated_at=clock_timestamp() WHERE id=%s RETURNING id,status
         ) INSERT INTO events(order_id,event) SELECT id,status FROM changed""",
         (status, oid),
     )
+
+
+def kitchen_change(c, oid, status):
+    """The locked, paid order cannot have a rider before its first READY commit."""
+    row = one(
+        c,
+        """WITH changed AS (
+            UPDATE orders SET status=%s,updated_at=clock_timestamp() WHERE id=%s RETURNING *
+        ), logged AS (
+            INSERT INTO events(order_id,event) SELECT id,status FROM changed RETURNING id,event,at
+        ), queued AS (
+            INSERT INTO dispatch_jobs(order_id,fleet)
+            SELECT id,fleet FROM changed WHERE status='READY' RETURNING due
+        )
+        SELECT o.*,false AS surge,false AS pending,q.due,
+            (SELECT jsonb_agg(to_jsonb(history) ORDER BY history.id)
+             FROM (SELECT id,event,at FROM events WHERE order_id=o.id
+                   UNION ALL SELECT id,event,at FROM logged) history) AS timeline
+        FROM changed o LEFT JOIN queued q ON true""",
+        status,
+        oid,
+    )
+    if row["due"] is not None:
+        # The row lock is held until publish succeeds. A lost ack aborts all three writes.
+        dispatch.publish(oid, row["due"])
+    return row
 
 
 def verify(raw, signature):
@@ -152,29 +186,31 @@ def verify(raw, signature):
         )
 
 
-def pay(c, p):
+def pay(p):
     oid = p.data.order_id
-    o = one(c, "SELECT * FROM orders WHERE id=%s FOR UPDATE", oid)
-    require(o, 404, "ORDER_NOT_FOUND", "Unknown order.")
-    require(p.data.amount == o["total"], 409, "AMOUNT_MISMATCH", "Payment must match the order total.")
-    outcome = "REVIEW" if o["status"] == "CANCELLED" else "SUCCEEDED"
-    require(not o["paid"], 409, "PAYMENT_REPLAY", "Payment already processed.")
-    # Only the winning payment can advance paid state or create a timeline entry.
-    inserted = one(
-        c,
-        """WITH receipt AS (
-            INSERT INTO payments(id,order_id,amount,outcome) VALUES(%s,%s,%s,%s)
+    # Every mutation depends on the winning receipt. Invalid and duplicate
+    # events return a reason without writing anything, even in autocommit.
+    row = standalone(
+        """WITH locked AS (
+            SELECT id,total,status,paid FROM orders WHERE id=%s FOR UPDATE
+        ), receipt AS (
+            INSERT INTO payments(id,order_id,amount,outcome)
+            SELECT %s,id,total,CASE WHEN status='CANCELLED' THEN 'REVIEW' ELSE 'SUCCEEDED' END
+            FROM locked WHERE total=%s AND NOT paid
             ON CONFLICT DO NOTHING RETURNING order_id,outcome
         ), paid AS (
             UPDATE orders o SET paid=true FROM receipt r
             WHERE o.id=r.order_id AND r.outcome='SUCCEEDED'
+        ), logged AS (
+            INSERT INTO events(order_id,event) SELECT order_id,'PAYMENT_' || outcome FROM receipt
         )
-        INSERT INTO events(order_id,event) SELECT order_id,'PAYMENT_' || outcome FROM receipt
-        RETURNING id""",
-        p.id,
+        SELECT l.total,l.paid,r.outcome FROM locked l LEFT JOIN receipt r ON r.order_id=l.id""",
         oid,
+        p.id,
         p.data.amount,
-        outcome,
     )
-    require(inserted, 409, "PAYMENT_REPLAY", "Event already processed.")
-    return {"order_id": oid, "payment_status": outcome}
+    require(row, 404, "ORDER_NOT_FOUND", "Unknown order.")
+    require(p.data.amount == row["total"], 409, "AMOUNT_MISMATCH", "Payment must match the order total.")
+    require(not row["paid"], 409, "PAYMENT_REPLAY", "Payment already processed.")
+    require(row["outcome"], 409, "PAYMENT_REPLAY", "Event already processed.")
+    return {"order_id": oid, "payment_status": row["outcome"]}

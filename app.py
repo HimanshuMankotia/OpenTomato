@@ -118,18 +118,20 @@ def create(
 ):
     require(key.strip(), 422, "INVALID_KEY", "A non-blank idempotency key is required.")
     limit("order", str(u.id))
-    with db() as c:
-        oid, new = orders.create(c, u, body, key)
-        if not new:
-            response.status_code = 200
-        return tracking.snapshot(c, u, oid)[0]
+    row, new = orders.create(u, body, key)
+    if new:
+        return tracking.render(row)
+    response.status_code = 200
+    return read_order(row["id"], u)
 
 
 @app.post("/api/orders/{id}/status", tags=["Orders"], response_model=OrderView)
 def change(id: UUID, body: Update, u=Depends(auth)):
     limit("status", u.id)
     with db() as c:
-        orders.transition(c, u, id, body.status)
+        updated = orders.transition(c, u, id, body.status)
+        if updated is not None:
+            return tracking.render(updated)
         return tracking.snapshot(c, u, id)[0]
 
 
@@ -192,11 +194,7 @@ async def payment(req: Request, signature: str = Header("", alias="X-Signature")
     """Use t=<unix seconds>,v1=<hex digest>. The freshness window is 300 seconds."""
     p = orders.verify(await req.body(), signature)
 
-    def apply():
-        with db() as c:
-            return orders.pay(c, p)
-
-    return await run_in_threadpool(apply)
+    return await run_in_threadpool(orders.pay, p)
 
 
 @app.post("/api/payments/eval/{id}", tags=["Evaluation"])
@@ -221,7 +219,7 @@ def checkout(id: UUID, u=Depends(auth)):
         digest = hmac.new(
             os.environ["WEBHOOK_SECRET"].encode(), t.encode() + b"." + raw, "sha256"
         ).hexdigest()
-        return orders.pay(c, orders.verify(raw, f"t={t},v1={digest}"))
+    return orders.pay(orders.verify(raw, f"t={t},v1={digest}"))
 
 
 def rider(u, id):

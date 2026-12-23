@@ -88,6 +88,14 @@ def route_partner(c, oid):
 def snapshot(c, u, oid):
     o = one(c, SNAPSHOT, oid)
     require(o and u.owns(o), 404, "ORDER_NOT_FOUND", "Order not found.")
+    partner = None
+    if o["rider_id"] and o["status"] in ("READY", "PICKED_UP"):
+        partner = route_partner(c, oid)
+    return render(o, partner), o
+
+
+def render(o, partner=None):
+    """Render an authorized snapshot or the unassigned row returned by a write."""
     state = o["status"]
     dispatch = {"CANCELLED": "CANCELLED", "DELIVERED": "COMPLETED", "PICKED_UP": "IN_TRANSIT"}.get(
         state, "NOT_STARTED"
@@ -102,7 +110,6 @@ def snapshot(c, u, oid):
     if o["rider_id"] and state in ("READY", "PICKED_UP"):
         # Only an accepted plan can influence the ETA. A proposed link may
         # have expired, or the other delivery may already have closed.
-        partner = route_partner(c, oid)
         o["confirmed_route"] = partner and partner["plan"]
         loc = dict(lat=o["y"], lng=o["x"], last_seen=o["seen"], online=bool(o["online"]))
         origin = pickup(o)
@@ -142,7 +149,7 @@ def snapshot(c, u, oid):
         batch=bool(stop),
         stop_number=stop,
     )
-    return public, o
+    return public
 
 
 def explain(c, u, oid):

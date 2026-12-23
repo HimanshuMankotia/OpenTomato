@@ -6,13 +6,17 @@ from uuid import UUID
 import pytest
 import test_delivery
 from test_delivery import (
+    create,
     headers,
     near,
     offers,
     ping,
     pytestmark,  # noqa: F401
+    race,
     ready,
     setup,
+    sign,
+    status,
     take,
 )
 
@@ -20,6 +24,62 @@ from tomato import core, dispatch, limits, pressure
 from tomato.core import RADIUS, SURGE_RADIUS, db, one
 
 api = test_delivery.api
+
+
+def test_write_views_match_reads_and_replay_returns_current_state(api):
+    customer, shop, _, _ = setup(api)
+    order = create(api, customer, shop, "view").json()
+
+    def read():
+        return api.get("/api/orders/" + order["id"], headers=headers(customer)).json()
+
+    assert order == read()
+    assert api.post("/api/payments/webhook", **sign(order)).is_success
+    for step in ("ACCEPTED", "READY"):
+        current = status(api, shop, order, step).json()
+        assert current["status"] == step and current == read()
+    assert [e["event"] for e in current["timeline"]] == [
+        "PLACED",
+        "PAYMENT_SUCCEEDED",
+        "ACCEPTED",
+        "READY",
+    ]
+    replay = create(api, customer, shop, "view")
+    assert replay.status_code == 200 and replay.json() == current
+
+
+def test_concurrent_ready_publishes_one_job_and_event(api, monkeypatch):
+    customer, shop, _, _ = setup(api)
+    order = create(api, customer, shop).json()
+    assert api.post("/api/payments/webhook", **sign(order)).is_success
+    assert status(api, shop, order, "ACCEPTED").is_success
+    published = []
+    monkeypatch.setattr(dispatch, "publish", lambda oid, due: published.append((oid, due)))
+    replies = race(lambda _: status(api, shop, order, "READY"), 16)
+    assert sorted(r.status_code for r in replies) == [200] + [409] * 15
+    with db() as c:
+        job = one(c, "SELECT order_id,due FROM dispatch_jobs WHERE order_id=%s", order["id"])
+        assert published == [(job["order_id"], job["due"])]
+        assert (
+            one(c, "SELECT count(*) AS n FROM events WHERE order_id=%s AND event='READY'", order["id"])[
+                "n"
+            ]
+            == 1
+        )
+
+
+def test_cancelled_receipt_is_reviewed_once_without_marking_paid(api):
+    customer, shop, _, _ = setup(api)
+    order = create(api, customer, shop).json()
+    assert status(api, customer, order, "CANCELLED").is_success
+    url = "/api/payments/webhook"
+    assert api.post(url, **sign(order, amount=1)).status_code == 409
+    payment = sign(order)
+    assert api.post(url, **payment).json()["payment_status"] == "REVIEW"
+    assert api.post(url, **payment).status_code == 409
+    view = api.get("/api/orders/" + order["id"], headers=headers(customer)).json()
+    assert view["payment_status"] == "PENDING"
+    assert [e["event"] for e in view["timeline"]] == ["PLACED", "CANCELLED", "PAYMENT_REVIEW"]
 
 
 def params(c, order):

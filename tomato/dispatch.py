@@ -45,16 +45,6 @@ def poll(uid):
     return row["offers"] or []
 
 
-def enqueue(c, o):
-    job = one(
-        c,
-        "INSERT INTO dispatch_jobs(order_id,fleet) VALUES(%s,%s) RETURNING due",
-        o["id"],
-        o["fleet"],
-    )
-    publish(o["id"], job["due"])
-
-
 def wake_waiters(c, fleet, count=2):
     # Repair lost callbacks first. A grace period leaves normal deliveries alone.
     # Only searches without a pending offer can move ahead of their deadline.

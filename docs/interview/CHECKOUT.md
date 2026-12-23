@@ -1,0 +1,17 @@
+# How did you shorten checkout without changing the client?
+
+**Where was the extra work?**
+
+In [orders.py](../../tomato/orders.py) I returned the new order and event from the insert, gated payment on a single winning receipt, and wrote the kitchen change, event and optional dispatch job together. A new order through READY went from 14 SQL calls to 9. The four HTTP requests still run in sequence.
+
+**How do you handle races?**
+
+A duplicate checkout reads the winning fingerprint in a new statement. A matching retry gets the current state. A different payload gets a conflict. I lock the order before reading prior events so a concurrent payment cannot disappear from the timeline. A cancelled order sends a late payment to review.
+
+**What if the queue fails?**
+
+[dispatch.py](../../tomato/dispatch.py) publishes before commit. A lost acknowledgement rolls back READY, its event and the job. A stray delivery finds no matching committed job. Only the worker selects a rider.
+
+**How did you check it?**
+
+[test_backend.py](../../tests/test_backend.py) compares write responses with fresh reads, races 16 READY requests and replays a late payment. [profile_backend.py](../../scripts/profile_backend.py) counts SQL calls. I measure the final client acknowledgement separately because it includes the network.

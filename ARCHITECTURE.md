@@ -36,10 +36,11 @@ sequenceDiagram
     participant W as Worker
     participant R as Rider
     K->>API: Mark paid ACCEPTED order READY
-    API->>DB: Lock order, insert dispatch job
+    API->>DB: Lock order and check owner, payment and state
+    API->>DB: Write READY, event and dispatch job together
     API->>Q: Publish order ID and database deadline
     Q-->>API: Message accepted
-    API->>DB: Save READY and event, commit
+    API->>DB: Commit all three writes
     API-->>K: READY response
     Q->>W: Deliver at least once
     W->>DB: Lock order, check due job, rank nearby riders
@@ -121,6 +122,12 @@ When optional work reaches the local concurrency cap, support, comparisons and a
 **What if the rider taps at 31 seconds?** A pending offer must have an expiry strictly later than the database clock at the conditional update. A waiting transaction cannot rely on its start time. The API returns 409 even if the expiry callback has yet to run. Expired attempts are excluded for a minute. A late worker may delay reuse of a slot, but cannot revive the offer. Stale GPS after pickup suppresses ETA and flags operations without sending a second rider.
 
 **How do locations scale?** 100 riders at five seconds per fix average 20 writes per second. One upsert per rider keeps the hot data set proportional to riders. Server time defines the 60-second cutoff. Capture times, when available, reject old or reordered updates. The [earthdistance](https://www.postgresql.org/docs/current/earthdistance.html) extension converts positions to three-dimensional coordinates. An indexed bounding cube narrows the candidates before exact spherical distance, then rider UUID breaks ties. At 5,000 riders the analogous target is 1,000 writes per second. Benchmark WAL, index churn and pool saturation before splitting by city or moving candidate lookup to Redis GEO. Keep slot allocation transactional.
+
+## Order creation through READY
+
+[orders.py](tomato/orders.py) returns the inserted order and its PLACED event directly. A concurrent duplicate can lose the insert race before the winning row is visible to its statement. A fresh read checks the request fingerprint and returns the current authorized order on a match. A payment can update the order and append an event only if it wins the receipt insert. A late payment on a cancelled order goes to review.
+
+For a restaurant change the API obtains the order lock before it reads the timeline. The next statement sees any events committed while it waited, then merges in its own new event once. It writes a job only for READY. The worker cannot inspect the change until the broker acknowledges publication and the transaction commits. A failed publish rolls everything back. The [same renderer](tomato/tracking.py) produces the write response and fresh reads. Already assigned orders still load live tracking and route data.
 
 ## GPS updates and queue repair
 
