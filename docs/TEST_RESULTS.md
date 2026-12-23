@@ -2,6 +2,16 @@
 
 The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
 
+## December 23, 2026 - Algorithm verification
+
+The combined build passed 78 isolated tests. The [algorithm checks](BENCHMARKS.md#rider-selection-after-switching-to-a-heap) cover nearest-rider ordering, lock fallback and the exact matching optimum. The final local 300-order run finished through READY in 119.65 seconds with 200 distinct assignments, 100 searching, no retries and no capacity violations. The [browser comparison](../tests/browser/comparison.cjs) passed at 1,366 and 390 pixels.
+
+## December 23, 2026 - Comparison and hosted verification
+
+The [benchmarks](BENCHMARKS.md) include synthetic policies under identical arrivals, the before-and-after database checks and the hosted release evidence. On [e65c000](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/51175670951) all 65 CI tests passed in 6.17 s. Hosted independent-slot, surge, freshness, promise, customer privacy, 429 recovery, browser reconnect, late-offer, signed-payment and SSE checks passed. A hosted browser trial had a fetch error and passed with a fresh cohort.
+
+The hosted 300-order, 100-rider test observed 200 unique assignments, 100 searching, maximum occupancy two, zero duplicate assignments and 36 recovered socket timeouts. Database intake spanned 119.604 seconds. The last READY response arrived at 120.79 seconds. The integrated local build with the comparison and staffing endpoints completed the same workload through last READY in 119.66 seconds without retries.
+
 ## December 23, 2026 · Per-order delivery budgets
 
 The [time and custody suite](../tests/test_deadlines.py) and existing regressions passed locally with PostgreSQL 19. All 65 tests passed in 14.89 seconds. The [planner checks](../tests/test_routing.py) cover each meal at the reserve boundary, a missing clock and a feasible reversed stop order. Integration checks change PLACED and READY timestamps only in an isolated database. They verify independent acceptance when one meal has too little time, including when the time budget changes after the offer.

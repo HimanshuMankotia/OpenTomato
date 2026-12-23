@@ -18,6 +18,7 @@ BUDGETS = {
     "offers": (300, 100),
     "status": (1200, 600),
     "analytics": (60, 20),
+    "comparison": (30, 10),
 }
 POOL_SIZE = int(os.getenv("POOL_SIZE", "6" if HOSTED else "20"))
 _optional = BoundedSemaphore(max(1, POOL_SIZE // 2))

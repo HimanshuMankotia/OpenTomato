@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dispatch comparison · OpenTomato</title>
+    <link rel="icon" href="/tomato.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/compare.css" />
+    <script defer src="/compare.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="bar wrap">
+        <a class="brand" href="/"><img src="/tomato.svg" alt="" />OpenTomato</a
+        ><a href="/" class="textlink">← Overview</a>
+      </div>
+    </header>
+    <main class="wrap">
+      <section class="top">
+        <div>
+          <div class="kicker">Dispatch simulator</div>
+          <h1>Compare <em>routes.</em></h1>
+          <p>
+            Replay the same orders with and without batching and a wider search.
+            All trips and times are simulated.
+          </p>
+        </div>
+        <form id="run">
+          <label
+            >Demand<select id="scenario">
+              <option value="rush">Dinner rush</option>
+              <option value="opposite">Opposite drops</option>
+              <option value="steady">Steady arrivals</option>
+            </select></label
+          >
+          <label
+            >Seed<input
+              id="seed"
+              type="number"
+              value="42"
+              min="0"
+              max="999999"
+              step="1"
+              required
+          /></label>
+          <button class="btn primary">Run comparison</button>
+        </form>
+      </section>
+      <p id="notice" role="status">Calculating both policies…</p>
+      <section hidden id="results">
+        <div class="grid">
+          <div class="report">
+            <div class="row spread mode">
+              <h2>Fleet performance</h2>
+              <label for="expand"
+                ><input id="expand" type="checkbox" checked />Allow wider
+                search</label
+              >
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>Metric</th>
+                  <th>Standard</th>
+                  <th>Optimised</th>
+                  <th>Change</th>
+                </tr>
+              </thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+          <aside>
+            <div class="summary">
+              <div class="kicker">Distance per delivery</div>
+              <h2 id="saving"></h2>
+              <div id="bars"></div>
+              <p id="outcome"></p>
+            </div>
+            <div class="checks">
+              <h3>Pair decisions</h3>
+              <div id="checks"></div>
+              <p>
+                Counts include every candidate considered, even if another pair
+                was chosen.
+              </p>
+            </div>
+          </aside>
+        </div>
+        <details>
+          <summary>First 12 dispatches</summary>
+          <p>
+            Both policies start with the same riders. Each then releases riders
+            according to its own trip times.
+          </p>
+          <div id="traces"></div>
+        </details>
+        <details>
+          <summary>How to interpret these numbers</summary>
+          <p>
+            Standard dispatch sends one delivery per trip inside the normal
+            radius. Optimised dispatch checks up to eight other ready orders
+            against the oldest waiting order, then uses the best feasible pair.
+            Under pressure it may borrow a rider while protecting neighbouring
+            capacity. Both choose the nearest eligible idle rider and return to
+            base.
+          </p>
+          <p>
+            Wait runs from kitchen readiness to assignment. Delivery time
+            includes that wait, travel and handoffs. Distance includes the
+            return trip. Utilisation is the share of the replay spent on trips.
+            A missed target exceeds the simulated freshness or delivery budget.
+            Changes compare against the standard policy, with percentages shown
+            in points for utilisation.
+          </p>
+          <p>
+            Each run uses a new in-memory fleet. It does not measure network
+            latency, database contention or actual road conditions.
+            <a
+              href="https://github.com/HimanshuMankotia/OpenTomato/blob/main/docs/BENCHMARKS.md"
+              >Read the benchmarks ↗</a
+            >
+          </p>
+        </details>
+      </section>
+    </main>
+  </body>
+</html>

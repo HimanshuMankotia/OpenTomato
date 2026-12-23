@@ -6,7 +6,7 @@ import logging
 import time
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, Header, Request, Response
+from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -324,22 +324,23 @@ def ask(body: Ask, u=Depends(auth)):
 @app.get("/api/ops/delays", tags=["Operations"])
 def delays(u=Depends(auth)):
     u.check("admin")
-    limit("analytics", u.id)
-    with optional_work(), db() as c:
-        result = []
-        for row in c.execute(
-            "SELECT id FROM orders WHERE status NOT IN ('DELIVERED','CANCELLED') ORDER BY created_at LIMIT 100"
-        ):
-            s, o = tracking.snapshot(c, u, row["id"])
-            result.append(
-                {
-                    "id": s["id"],
-                    "status": s["status"],
-                    "surge": s["surge"],
-                    "delay_reason": tracking.classify(s, o),
-                }
-            )
-        return {"orders": result}
+    with optional_work():
+        limit("analytics", u.id)
+        with db() as c:
+            result = []
+            for row in c.execute(
+                "SELECT id FROM orders WHERE status NOT IN ('DELIVERED','CANCELLED') ORDER BY created_at LIMIT 100"
+            ):
+                s, o = tracking.snapshot(c, u, row["id"])
+                result.append(
+                    {
+                        "id": s["id"],
+                        "status": s["status"],
+                        "surge": s["surge"],
+                        "delay_reason": tracking.classify(s, o),
+                    }
+                )
+            return {"orders": result}
 
 
 @app.get("/api/area", tags=["Tracking"])
@@ -354,6 +355,35 @@ def area(req: Request):
         except (KeyError, ValueError):
             pass
     return {}
+
+
+@app.get("/api/ops/coverage/{id}", tags=["Operations"])
+def coverage(id: UUID, u=Depends(auth)):
+    """Read-only staffing advice around an order pickup. Admin only."""
+    from tomato.coverage import recommend
+
+    u.check("admin")
+    with optional_work():
+        limit("analytics", u.id)
+        with db() as c:
+            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            _, order = tracking.snapshot(c, u, id)
+            return recommend(c, order)
+
+
+@app.get("/api/eval/comparison", tags=["Evaluation"])
+def comparison(
+    req: Request,
+    seed: int = Query(42, ge=0, le=999999),
+    scenario: str = Query("rush", pattern="^(rush|steady|opposite)$"),
+):
+    """Replay three policies on identical synthetic inputs. Wait and delivery are in minutes."""
+    from tomato.comparison import compare
+
+    require(EVAL, 404, "DISABLED", "Evaluation is disabled.")
+    with optional_work():
+        limit("comparison", client_ip(req))
+        return compare(seed, scenario)
 
 
 if not HOSTED:

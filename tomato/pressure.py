@@ -1,6 +1,7 @@
 """A zone is the indexed circle around this pickup, scoped to its evaluation fleet."""
 
 import os
+from heapq import heapify, heappop
 
 from .core import RADIUS, SURGE_RADIUS
 
@@ -71,3 +72,32 @@ def measure(c, params, candidates):
         params,
     ).fetchall()
     return pressure(row["n"], free, forecast({i["age"]: i["n"] for i in history}))
+
+
+def nearest_eligible(candidates, radius):
+    """Nearest first. Only extract more riders if reservation races lose a slot."""
+    queue = [
+        (r["metres"], r["id"], r)
+        for r in candidates
+        if r["free"] > 0 and not r["cooling"] and r["metres"] <= radius
+    ]
+    heapify(queue)
+    while queue:
+        yield heappop(queue)[2]
+
+
+def nearby(c, params):
+    # The bounding cube uses the GiST index. The spherical distance removes corner false positives.
+    return c.execute(
+        """
+        SELECT a.id,a.capacity,l.lat,l.lng,earth_distance(ll_to_earth(l.lat,l.lng),ll_to_earth(%(y)s,%(x)s)) AS metres,
+        a.capacity-(SELECT count(*) FROM offers f WHERE f.rider_id=a.id
+            AND state IN ('ACCEPTED','PENDING')) AS free,
+        EXISTS(SELECT 1 FROM offers WHERE order_id=%(id)s AND rider_id=a.id
+            AND expires_at>now()-interval '60 seconds' AND state='EXPIRED') AS cooling
+        FROM locations l JOIN actors a ON a.id=l.rider_id
+        WHERE a.fleet=%(fleet)s AND l.seen>statement_timestamp()-interval '60 seconds'
+          AND ll_to_earth(l.lat,l.lng) <@ earth_box(ll_to_earth(%(y)s,%(x)s),%(wide)s)
+          AND earth_distance(ll_to_earth(l.lat,l.lng),ll_to_earth(%(y)s,%(x)s))<=%(wide)s""",
+        params,
+    ).fetchall()

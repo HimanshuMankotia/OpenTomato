@@ -139,3 +139,136 @@ def test_gps_burst_is_per_rider_and_retryable(api, monkeypatch):
     error = api.post(f"/api/riders/{a['id']}/location", headers=headers(a), json=near)
     assert error.status_code == 429 and 0 < int(error.headers["Retry-After"]) <= 60
     assert ping(api, b)["updated"]
+
+
+def test_coverage_is_admin_only_and_withholds_sparse_advice(api):
+    u, s, (a, b, third), _ = setup(api, n=3)
+    remote = near | {"lat": near["lat"] + 0.04}
+    for rider in (a, b):
+        ping(api, rider, remote)
+    order = ready(api, u, s)
+    path = f"/api/ops/coverage/{order['id']}"
+    assert api.get(path, headers=headers(u)).status_code == 403
+    admin = {"token": token(uuid4(), "admin", uuid4())}
+
+    def inspect():
+        res = api.get(path, headers=headers(admin))
+        assert res.is_success
+        return res.json()
+
+    assert inspect()["outlook"] == "SHORTAGE"
+    assert inspect()["suggestion"] is None
+    # A historical READY arrival, followed by two empty intervals in the
+    # donor area. Close this test order so it contributes no current demand.
+    old = ready(api, u, s)
+    assert status(api, admin, old, "CANCELLED").is_success
+    with db() as c:
+        c.execute("UPDATE orders SET pickup_lat=%s WHERE id=%s", (remote["lat"], old["id"]))
+        c.execute(
+            """UPDATE events SET at=date_bin('5 minutes', now(), timestamptz '2000-01-01 UTC')
+                     - interval '12 minutes' WHERE order_id=%s AND event='READY'""",
+            (old["id"],),
+        )
+    # Four local slots cannot lend two while protecting demand, error and reserve.
+    assert inspect()["suggestion"] is None
+    ping(api, third, remote)
+    suggestion = inspect()["suggestion"]
+    assert suggestion["slots_after"] == 4 and suggestion["travel_seconds"] > 0
+    assert not any(offers(api, r) for r in (a, b, third))
+    ping(api, a)
+    assert inspect()["outlook"] == "COVERED"
+
+
+def test_donor_reserve_and_forecast_error():
+    from tomato.coverage import gap, lendable
+
+    zone = dict(forecast={"next_5m": 2.2, "last_absolute_error": 0.5}, waiting=1, free_slots=8)
+    assert gap(zone) == -4 and lendable(zone, 2)
+    assert not lendable(zone, 3)
+    assert not lendable(zone | {"forecast": None}, 1)
+    assert gap(zone | {"free_slots": 2}) > 0
+
+
+def test_slow_support_sheds_optional_work_but_delivery_can_finish(api, monkeypatch):
+    from threading import Event
+
+    from tomato import support
+
+    u, s, (r,), _ = setup(api, n=1)
+    ping(api, r)
+    first = ready(api, u, s)
+    admin = {"token": token(uuid4(), "admin", uuid4())}
+    entered, release = Event(), Event()
+    original = support.answer
+
+    def slow(*args):
+        entered.set()
+        assert release.wait(10)
+        return original(*args)
+
+    def ask():
+        return api.post(
+            "/api/support/ask", headers=headers(u), json={"order_id": first["id"], "question": "where?"}
+        )
+
+    monkeypatch.setattr(limits, "_optional", BoundedSemaphore(1))
+    monkeypatch.setattr(support, "answer", slow)
+    with ThreadPoolExecutor(10) as pool:
+        pending = pool.submit(ask)
+        try:
+            assert entered.wait(5)
+            rejected = [pool.submit(ask) for _ in range(4)] + [
+                pool.submit(api.get, "/api/ops/delays", headers=headers(admin)) for _ in range(4)
+            ]
+            o = ready(api, u, s)
+            assert process(UUID(o["id"]))
+            assert take(api, r, offers(api, r)[0]).is_success
+            assert status(api, r, o, "PICKED_UP").is_success
+            assert status(api, r, o, "DELIVERED").is_success
+            for task in rejected:
+                response = task.result()
+                assert response.status_code == 503 and int(response.headers["Retry-After"]) > 0
+        finally:
+            release.set()
+        assert pending.result().is_success
+    assert ask().is_success
+
+
+def test_capacity_wakeup_prioritizes_oldest_parked_order(api):
+    from tomato.dispatch import wake_waiters
+
+    u, s, _, _ = setup(api, n=1)
+    ids = [UUID(ready(api, u, s)["id"]) for _ in range(3)]
+    with db() as c:
+        fleet = c.execute(
+            """UPDATE dispatch_jobs SET due='infinity', waiting=true
+               WHERE order_id=ANY(%s) RETURNING fleet""",
+            (ids,),
+        ).fetchone()["fleet"]
+        # Make the newest insertion the oldest waiting job.
+        c.execute(
+            "UPDATE dispatch_jobs SET created_at=now()-interval '2 minutes' WHERE order_id=%s",
+            (ids[-1],),
+        )
+        wake_waiters(c, fleet, count=1)
+        rows = c.execute(
+            "SELECT order_id FROM dispatch_jobs WHERE fleet=%s AND isfinite(due)", (fleet,)
+        ).fetchall()
+        assert [row["order_id"] for row in rows] == [ids[-1]]
+
+
+def test_equal_distance_lock_fallback_and_nearest_on_next_search(api):
+    u, s, riders, _ = setup(api, capacity=1, n=3)
+    a, b, far = sorted(riders, key=lambda r: r["id"])
+    ping(api, far, near | {"lat": near["lat"] + 0.01})
+    ping(api, b)
+    ping(api, a)
+    first = ready(api, u, s)
+    with db() as locked:
+        locked.execute("SELECT id FROM actors WHERE id=%s FOR NO KEY UPDATE", (a["id"],))
+        assert process(UUID(first["id"]))
+    assert offers(api, b)[0]["order_id"] == first["id"]
+    second = ready(api, u, s)
+    assert process(UUID(second["id"]))
+    assert offers(api, a)[0]["order_id"] == second["id"]
+    assert not offers(api, far)

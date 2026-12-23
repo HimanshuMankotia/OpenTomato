@@ -3,17 +3,51 @@
 import argparse
 import math
 import random
+from functools import cache
 from itertools import combinations
 
 from tomato.geo import distance
 from tomato.routing import HANDOFF, Policy, evaluate, travel
 
 
+def maximum_savings(size, edges):
+    """Exact maximum-weight disjoint pairs for a single small group of ready orders."""
+    if not 0 <= size <= 10:
+        raise ValueError("Exact matching is limited to 10 orders")
+    weights = [[0] * size for _ in range(size)]
+    compatible = [0] * size
+    for cost, i, j, _ in edges:
+        # The route evaluator rounds each distance to the nearest centimetre.
+        i, j = sorted((i, j))
+        if not 0 <= i < j < size:
+            raise ValueError("Invalid pair")
+        weights[i][j] = max(weights[i][j], round(-cost * 100))
+        compatible[i] |= 1 << j
+
+    @cache
+    def solve(mask):
+        if mask == 0:
+            return 0
+        first = mask & -mask
+        i = first.bit_length() - 1
+        rest = mask ^ first
+        best = solve(rest)  # This order can travel alone.
+        candidates = compatible[i] & rest
+        while candidates:
+            partner = candidates & -candidates
+            j = partner.bit_length() - 1
+            best = max(best, weights[i][j] + solve(rest ^ partner))
+            candidates ^= partner
+        return best
+
+    return solve((1 << size) - 1) / 100
+
+
 def experiment(seed, runs, group_size):
     rng = random.Random(seed)
     shop = dict(lat=0, lng=0)
     policy = Policy()
-    baseline = blind = fixed = best = 0.0
+    baseline = blind = fixed = best = exact = 0.0
     violations = accepted = 0
     worst = 0
     for _ in range(runs * (300 // group_size)):
@@ -50,7 +84,8 @@ def experiment(seed, runs, group_size):
                 violations += travel(length - max(direct[i], direct[j])) + HANDOFF > policy.max_delay
                 if plan:
                     fixed -= saving
-        # Offline upper-opportunity comparison. Production never waits for a group.
+        # Production never waits to form a comparison group.
+        exact += sum(direct) - maximum_savings(group_size, edges)
         used = set()
         for cost, i, j, delay in sorted(edges):
             if i not in used and j not in used:
@@ -63,6 +98,7 @@ def experiment(seed, runs, group_size):
         ("blind", blind),
         ("guarded consecutive", fixed),
         ("greedy pool", best),
+        ("exact pool", exact),
     ):
         print(
             f"{label:22} {metres / runs / 1000:8.2f} km/run  {100 * (1 - metres / baseline):6.2f}% saved"

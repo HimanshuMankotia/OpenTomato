@@ -18,6 +18,18 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+def operation(path):
+    """Record fixed operation names only, never URLs, IDs or request bodies."""
+    segments = path.split("/")
+    if segments[0] == "orders":
+        return {1: "create_order", 2: "read_order", 3: "set_status"}.get(len(segments), "other")
+    if segments[0] == "riders" and segments[-1] in ("location", "offers", "accept"):
+        return segments[-1]
+    if path == "payments/webhook":
+        return "payment"
+    return "other"
+
+
 async def run(args):
     n, m = args.orders, args.riders
     lat, lng = args.lat, args.lng
@@ -28,6 +40,11 @@ async def run(args):
         timeout=aiohttp.ClientTimeout(total=30, sock_read=8),
     ) as client:
         retries = Counter()
+        retry_operations = Counter()
+
+        def record_retry(path, reason):
+            retries[reason] += 1
+            retry_operations[f"{operation(path)}.{reason}"] += 1
 
         async def call(path, actor=None, data=None, headers=None, raw=None):
             h = headers or {}
@@ -52,7 +69,7 @@ async def run(args):
                             # A time-sensitive offer can expire while we sleep.
                             if attempt < 3 and not path.endswith("/accept") and path != "eval/actors":
                                 wait = int(res.headers["Retry-After"])
-                                retries[str(res.status)] += 1
+                                record_retry(path, str(res.status))
                                 res.release()
                                 await asyncio.sleep(wait + random.uniform(0, 0.25 * 2**attempt))
                                 continue
@@ -71,7 +88,7 @@ async def run(args):
                 ) as exc:
                     if attempt == 3 or path == "eval/actors":
                         raise
-                    retries[type(exc).__name__] += 1
+                    record_retry(path, type(exc).__name__)
                     await asyncio.sleep(random.uniform(0, 0.25 * 2**attempt))
 
         people = await call(
@@ -205,6 +222,7 @@ async def run(args):
                     ready_to_accept_p95_ms=p95(latencies),
                     unique_assignments=len(accepted),
                     transport_retries=retries,
+                    retries_by_operation=retry_operations,
                 ),
                 indent=2,
             )

@@ -5,7 +5,7 @@ import time
 from psycopg.types.json import Jsonb
 
 from .core import HOSTED, RADIUS, SURGE_RADIUS, db, event, one, require
-from .pressure import measure
+from .pressure import measure, nearby, nearest_eligible
 from .routing import evaluate
 
 TOPIC = "opentomato-dispatch"
@@ -148,28 +148,10 @@ def choose(c, o):
     params = dict(
         y=o["pickup_lat"], x=o["pickup_lng"], id=o["id"], fleet=o["fleet"], r=RADIUS, wide=SURGE_RADIUS
     )
-    # The bounding cube uses the GiST index. The spherical distance removes corner false positives.
-    candidates = c.execute(
-        """
-        SELECT a.id,a.capacity,earth_distance(ll_to_earth(l.lat,l.lng),ll_to_earth(%(y)s,%(x)s)) AS metres,
-        a.capacity-(SELECT count(*) FROM offers f WHERE f.rider_id=a.id
-            AND state IN ('ACCEPTED','PENDING')) AS free,
-        EXISTS(SELECT 1 FROM offers WHERE order_id=%(id)s AND rider_id=a.id
-            AND expires_at>now()-interval '60 seconds' AND state='EXPIRED') AS cooling
-        FROM locations l JOIN actors a ON a.id=l.rider_id
-        WHERE a.fleet=%(fleet)s AND l.seen>statement_timestamp()-interval '60 seconds'
-          AND ll_to_earth(l.lat,l.lng) <@ earth_box(ll_to_earth(%(y)s,%(x)s),%(wide)s)
-          AND earth_distance(ll_to_earth(l.lat,l.lng),ll_to_earth(%(y)s,%(x)s))<=%(wide)s
-        ORDER BY metres,a.id""",
-        params,
-    ).fetchall()
+    candidates = nearby(c, params)
     zone = measure(c, params, candidates)
     surge = zone["expanded"]
-    for r in candidates:
-        if r["metres"] > RADIUS and not surge:
-            break
-        if r["cooling"] or not r["free"]:
-            continue
+    for r in nearest_eligible(candidates, zone["radius_m"]):
         uid = r["id"]
         # Serialize capacity decisions without competing with the GPS upsert.
         if not one(c, "SELECT id FROM actors WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED", uid):

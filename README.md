@@ -4,9 +4,15 @@
 
 OpenTomato dispatches paid food orders to nearby riders. Every active offer reserves a real capacity slot in PostgreSQL. Customers see order changes, rider fixes and an estimated arrival time over Server-Sent Events.
 
+## Algorithm interview notes
+
+Each answer links to the implementation and explains one decision, its cost and the failure cases.
+
+[Nearest rider and locks](docs/interview/NEAREST_RIDER.md) | [Route feasibility](docs/interview/BATCHING.md) | [Bitmask matching](docs/interview/MATCHING.md) | [Surge prediction](docs/interview/SURGE.md) | [Overload](docs/interview/OVERLOAD.md) | [Private ETA](docs/interview/TRACKING.md) | [Comparative replay](docs/interview/REPLAY.md)
+
 ## Inspect the dispatch decision
 
-Open **Dispatch** for an order to inspect the last search radius, local waiting orders, free slots and elapsed kitchen, assignment and pickup times. A confirmed pair shows both distance estimates, percentage saved and the longest additional wait. The [bonus design and sources](docs/BONUS.md) explain how to reproduce the result and how to deploy or roll back the policy.
+Open **Dispatch** for an order to inspect the last search radius, local waiting orders, free slots and elapsed kitchen, assignment and pickup times. For a confirmed pair, the rider can inspect both distance estimates and the percentage saved. Customers see only their own timing and whether a delivery comes first. The [bonus design and release guide](docs/BONUS.md) explains how to reproduce the result and how to deploy or roll back the policy.
 
 ## Try a delivery
 
@@ -109,6 +115,7 @@ npm ci
 npx playwright install chromium
 npm test -- http://127.0.0.1:8000 12.971 77.594
 node earlier.cjs http://127.0.0.1:8000 12.971 77.594
+node comparison.cjs http://127.0.0.1:8000
 ```
 
 ## Feature status
@@ -123,6 +130,14 @@ node earlier.cjs http://127.0.0.1:8000 12.971 77.594
 | G1–G2 | PostgreSQL contention tests, CI, signed walkthrough and paced simulator included |
 | Bonus | [Batching, surge and rate limits](docs/BONUS.md). Two independent slots, per-order time budgets, route savings and delay guards, local pressure, advisory forecast, atomic quotas and retry hints |
 | UI | Customer, restaurant, rider, dispatch and support views. Browser GPS tested with controlled positions. Physical movement and OS permission behavior still need device verification |
+
+## Compare dispatch policies
+
+Open [Compare dispatch policies](https://opentomato.vercel.app/compare.html), select a demand pattern and run a seed. Uncheck **Allow wider search** to isolate the effect of batching. The table, candidate decisions and first twelve dispatches come from synthetic orders with the same starting positions. No evaluation actors or orders are created. The HTTP route requires evaluation mode and uses an IP quota.
+
+For the 300-order replay, run `uv run python -m tomato.comparison --scenario rush --seed 42 --large`. The [benchmarks](docs/BENCHMARKS.md) distinguish modeled trip times from measured HTTP timings. Read the [research](docs/RESEARCH.md) for case studies, limitations and the initial gap analysis.
+
+An admin can inspect `GET /api/ops/coverage/{id}` for the pickup's shortage, five-minute forecast and potential spare rider. Advice can be absent when there is little history or the surrounding area needs its riders. No assignment is changed.
 
 ## Measurements and limits
 
@@ -144,6 +159,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 23, 2026 | Codex investigated the capacity audit, separated independent orders from route pairing, hardened queue and tracking recovery, added key checks and tested two concurrent viewers with a paired rider. | [Capacity exercise](scripts/capacity.py), [browser test](tests/browser/pairing.cjs) and [results](docs/TEST_RESULTS.md) |
 | Dec 23, 2026 | Codex reviewed company engineering reports, implemented the bonus policies and Dispatch explanation, and compared them using isolated tests and a seeded route experiment. | [Design](docs/BONUS.md), [route lab](scripts/route_lab.py) and [results](docs/TEST_RESULTS.md) |
 | Dec 23, 2026 | Codex implemented two order-specific time checks, scoped route details to the viewer, added customer tracking and support tests, and traced a reservation deadlock to the proposed partner reference. | [Decision tests](tests/test_deadlines.py), [browser exercise](tests/browser/earlier.cjs) and [measurements](docs/TEST_RESULTS.md) |
+| Dec 23, 2026 | Codex researched delivery and overload cases, implemented heap-based rider selection and offline bitmask pairing, added staffing advice, measured overload and wrote the interview notes. | [Research](docs/RESEARCH.md), [benchmarks](docs/BENCHMARKS.md) and [browser test](tests/browser/comparison.cjs) |
 
 `AI_MODEL=local` uses a small English multinomial Naive Bayes model. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. No model can supply order IDs or write statuses. The response is rendered from authenticated data. Unconfirmed delay causes return UNKNOWN. To opt into a gateway model, configure a tool-capable model ID and an authorized gateway account. Only the question and tool definitions leave the app in that mode. Avoid personal details in questions.
 
