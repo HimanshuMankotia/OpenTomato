@@ -13,3 +13,7 @@ I preserve checkout keys, payment bytes and GPS capture times. I read back an am
 **Why did the last response miss two minutes?**
 
 Uniform pacing leaves 400 ms for four dependent requests. The optimized Windows run spent about 1.02 seconds outside the measured handlers on the last order alone. The Vercel client finished the same four calls in 177 ms. I count the final response and report [checkout work](CHECKOUT.md) separately from transport time.
+
+**How far could you locate the loss?**
+
+During the [latest Windows incident](../BENCHMARKS.md#10-where-the-tcp-stall-occurs), 24 established sockets failed while 467 requests completed on other sockets to the same two edge IPs. The gateway answered throughout. Later both independent persistent probes timed out while fresh connections worked. That narrowed the problem to established flows. Assigning it to the router, carrier or edge would require TCP timestamps or captures on both sides of the failing segment.

@@ -314,3 +314,34 @@ The last launch at 119.603 s left about 397 ms. Its four requests took 260, 247,
 | Total | 127 of 2463 | 157 of 2450 |
 
 The repeat had 30 more slow fixes. All 100 slow moving fixes began during the incident window, defined from one second before the first affected send until two seconds after the last timeout. The other 2,125 moving fixes had a p95 of 325 ms. The overall p95 includes all 2,450 fixes. These results explain why the client tail worsened even with nearly identical GPS handler p95. They also show why the passing Vercel client result cannot be generalized to this route.
+
+## 10. Where the TCP stall occurs
+
+The [December 24 Windows run](benchmarks/windows-bb35992.json) exercised [bb35992](https://github.com/HimanshuMankotia/OpenTomato/commit/bb35992) against the public Vercel API. The original simulator and transport files were identical to the previous comparison. The observer sampled its sockets and took independent low-rate static HTTPS and Wi-Fi gateway measurements. Those control requests had their own connections and sent no credentials.
+
+From 37.97 to 46.30 seconds on the observer clock, 18 reused connections to one IPv4 address each accumulated a new TCP timeout episode and retransmitted five times their unacknowledged bytes. Six reused connections to the other address reported a client socket error within 27 to 44 ms of send. The same two destination IPs completed **467** successful benchmark requests during that interval, 449 on reused connections and 18 on fresh ones. All eight Wi-Fi gateway samples replied. The four HTTPS controls also completed 18 requests. DNS provided those controls with two other IPv4 addresses.
+
+At 56.17 seconds, both independent persistent HTTPS probes stalled within 8 ms of each other. Two fresh HTTPS probes and two Wi-Fi gateway probes completed during the same interval. Earlier failures hit sockets ranging from about 8 to 104 seconds old. The observations narrow the failures to established flows on the Windows-to-edge path. They rule out a simultaneous loss of the entire Wi-Fi link or of either benchmark destination in this run. They do not distinguish Windows filtering, router or carrier connection state, or Vercel edge flow state. The gateway's ICMP replies do not test its forwarding or translation of TCP traffic. Windows packet capture required privileges the session lacked, and no provider-side TCP capture was available. Traceroute probes stopped receiving replies before the public edge. A missing ICMP reply does not identify where HTTPS packets are lost. [Microsoft traceroute guidance](https://learn.microsoft.com/troubleshoot/windows-server/networking/trace-route-troubleshoot-tcp-ip-problems).
+
+### Backend changes and the remaining deadline
+
+[orders.py](../tomato/orders.py) checks order quota and creates the order in one SQL statement. The outcome gates the insert, so an exhausted quota creates no order or PLACED event. Successful requests through READY now use eight application SQL calls, down from nine. The READY handler sends the SQL that writes state, timeline and the dispatch job while waiting for the queue publication. It holds the order lock until both finish. A 15-trial local test with a 40 ms database delay and a 40 ms stand-in for broker wait measured median 86.87 ms in series and 53.33 ms overlapping. That test measures the overlap under those delays.
+
+| Windows metric | 839ed61 | bb35992 |
+| --- | ---: | ---: |
+| First to last PLACED (s) | 119.590 | 119.597 |
+| First PLACED to final READY (s) | 120.412 | 120.371 |
+| Elapsed through final READY response (s) | 120.711 | 120.768 |
+| Longest placement gap (s) | 8.365 | 1.064 |
+| Checkout p95 from client (ms) | 5425 | 1626 |
+| Create p95 in application (ms) | 13.41 | 10.30 |
+| READY p95 in application (ms) | 270.80 | 270.70 |
+| GPS p95 from client (ms) | 1482 | 624 |
+| GPS p95 in application (ms) | 15.2 | 16.1 |
+| Ordinary retries | 36 | 24 |
+
+All 300 orders reached READY once. Both runs produced 200 unique assignments and 100 waiting orders with zero capacity violations. One Windows comparison cannot assign the reduction in socket failures or client checkout p95 to the SQL change.
+
+The final order launched at 119.611 s, after TCP recovery. The four sequential calls took 1.157 s. The application accounted for 178.5 ms, leaving about 978 ms outside the measured handlers. The minimum observed time outside the handlers for each of the four operations summed to 880 ms, compared with 389 ms available after launch. Even removing every measured handler millisecond from that last order would leave the Windows result over budget. A shorter client-to-backend path is required to meet this schedule under the observed conditions.
+
+The separate [same-region build log](https://vercel.com/plusminus1/opentomato/EryXe4piJx629Mn1NKL99gtDStXx) for 794bd07 recorded **119.760 s** against bb35992 in iad1. The [aggregate report](benchmarks/vercel-bb35992.json) contains the original uniform workload, 300 orders, 100 riders, zero hedges, zero ordinary retries and zero socket timeouts. The last launch was 119.601 s. Checkout p95 fell from 291 to 271 ms and GPS p95 from 102 to 87 ms versus the preceding same-region run. All 300 reached READY, 200 uniquely assigned and 100 waiting. The 18 ms improvement in one pair of runs does not isolate the effect of publication overlap from variation in the hosted path.

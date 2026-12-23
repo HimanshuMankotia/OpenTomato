@@ -1,0 +1,49 @@
+{
+  "orders": 300,
+  "riders": 100,
+  "restaurants": 1,
+  "multi_restaurant_riders": 0,
+  "submission_seconds": 119.76,
+  "server_intake_span_s": 119.601,
+  "server_placed_to_last_ready_s": 119.691,
+  "server_max_placement_gap_s": 0.578,
+  "pacing": "uniform",
+  "budget_seconds": 120,
+  "within_budget": true,
+  "last_launch_seconds": 119.601,
+  "final_drain_seconds": 0.16,
+  "create_to_ready_p95_ms": 271,
+  "hedge_enabled": false,
+  "transport": {
+    "request_sends": {
+      "fresh": 36,
+      "reused": 8102
+    },
+    "pool_wait_p95_ms": 0,
+    "connect_p95_ms": 44,
+    "response_p95_ms": 73,
+    "hedges_scheduled": {},
+    "hedge_requests": {},
+    "attempt_failures": {},
+    "hedge_wins": {}
+  },
+  "peak_occupancy_violations": 0,
+  "assignment_events": 200,
+  "states": {
+    "ASSIGNED": 200,
+    "SEARCHING": 100
+  },
+  "max_load": 2,
+  "gps_writes": 2438,
+  "gps_p95_ms": 87,
+  "ready_to_accept_p95_ms": 1295,
+  "unique_assignments": 200,
+  "transport_retries": {},
+  "retries_by_operation": {},
+  "health_route": [
+    "iad1",
+    "iad1"
+  ],
+  "client": "Vercel production build against the previous live revision",
+  "fleet_index_valid": true
+}

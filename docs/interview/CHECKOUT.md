@@ -15,3 +15,7 @@ A duplicate checkout reads the winning fingerprint in a new statement. A matchin
 **How did you check it?**
 
 [test_backend.py](../../tests/test_backend.py) compares write responses with fresh reads, races 16 READY requests and replays a late payment. [profile_backend.py](../../scripts/profile_backend.py) counts SQL calls. I measure the final client acknowledgement separately because it includes the network.
+
+**How did you shorten the critical path again?**
+
+In [orders.py](../../tomato/orders.py) the quota result now gates the create in the same SQL statement. A rejected request has no PLACED event. Duplicate requests still use the winning fingerprint. The four requests now use eight SQL calls. For READY, I hold the order lock while the SQL write and broker call overlap. Both use the same database timestamp. An early callback waits for the lock. If the transaction fails, the callback finds no matching committed job.

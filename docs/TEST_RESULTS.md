@@ -2,6 +2,12 @@
 
 The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
 
+## December 24, 2026 · Checkout pipeline and connection controls
+
+The [latest backend release](https://github.com/HimanshuMankotia/OpenTomato/commit/bb35992) passed 97 tests locally on PostgreSQL 19 and [97 tests on PostgreSQL 17](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/51438501834). The new quota test verifies that a rejected create writes no order and shares its budget with evaluation checkout. Existing concurrent READY and lost publication acknowledgement tests passed with the pipelined write. The fixed local profile counted eight application SQL calls through READY, down from nine.
+
+The [same-region hosted benchmark](BENCHMARKS.md#10-where-the-tcp-stall-occurs) finished through the last READY acknowledgement in 119.760 s. Windows finished in 120.768 s. Both used the original uniform pacing and no hedging, completed every order and produced 200 unique assignments without exceeding rider capacity. Windows controls showed failures on established flows while other connections to the same endpoints remained active. The failing hop remains unverified.
+
 ## December 24, 2026 · Order writes and uniform pacing
 
 The [checkout release](https://github.com/HimanshuMankotia/OpenTomato/commit/656d2e1) passed 96 tests on local PostgreSQL 19 in 25.75 seconds and [PostgreSQL 17 in CI](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/51435304318) in 10.20 seconds. [New regression tests](../tests/test_backend.py) compared create, ACCEPTED and READY responses with immediate reads. Sixteen concurrent READY requests produced one success, one job, one publication and one event. A late payment on a cancelled order produced one review event and kept the order unpaid. The existing concurrent checkout, webhook and lost queue acknowledgement checks also passed.
