@@ -8,7 +8,7 @@ OpenTomato dispatches paid food orders to nearby riders. Every active offer rese
 
 Each answer links to the implementation and explains one decision, its cost and the failure cases.
 
-[Nearest rider and locks](docs/interview/NEAREST_RIDER.md) | [Route feasibility](docs/interview/BATCHING.md) | [Bitmask matching](docs/interview/MATCHING.md) | [Surge prediction](docs/interview/SURGE.md) | [Overload](docs/interview/OVERLOAD.md) | [Private ETA](docs/interview/TRACKING.md) | [Comparative replay](docs/interview/REPLAY.md)
+[Nearest rider and locks](docs/interview/NEAREST_RIDER.md) | [Route feasibility](docs/interview/BATCHING.md) | [Bitmask matching](docs/interview/MATCHING.md) | [Surge prediction](docs/interview/SURGE.md) | [Overload](docs/interview/OVERLOAD.md) | [Private ETA](docs/interview/TRACKING.md) | [Comparative replay](docs/interview/REPLAY.md) | [Timeout recovery and pacing](docs/interview/TIMEOUTS.md)
 
 ## Inspect the dispatch decision
 
@@ -106,6 +106,8 @@ uv run python -m scripts.simulate --lat 12.971 --lng 77.594 --orders 300 --rider
 
 The simulator defaults to 200 orders and 100 moving riders. It holds accepted deliveries open to stress the two-slot ceiling. With 300 orders the correct saturated outcome is 200 assigned and 100 waiting. It checks every order's assignment history against rider acknowledgements. It leaves the cohort in place for auditing.
 
+The simulator treats the duration as a budget through the final READY response. It estimates how long the last order needs, starts the remaining orders slightly earlier when necessary and reports the actual launch times. The original evenly spaced schedule is available with `--uniform`. Add `--no-hedge` to use the original shared pool without delayed copies. The [timeout investigation](docs/BENCHMARKS.md#5-why-36-requests-timed-out) separates client recovery from server performance.
+
 The [capacity check](scripts/capacity.py) fills both slots from separate restaurants, verifies a third order waits and then accepts it while another delivery is in progress. The simulator's optional `--restaurants` argument alternates between separate kitchen identities at the supplied test center. It counts riders serving more than one kitchen and checks their orders for incorrect batch labels.
 
 For a browser check, use Node 22+ and the [Playwright test](tests/browser/pairing.cjs). It opens three isolated contexts with controlled coordinates. The two viewers share a test customer session in memory. The test disconnects one viewer, drops one rider upload and verifies automatic recovery, matching order histories, delivery and support. Run the following in `tests/browser` with the API and worker running.
@@ -141,6 +143,8 @@ An admin can inspect `GET /api/ops/coverage/{id}` for the pickup's shortage, fiv
 
 ## Measurements and limits
 
+Two hosted 300-order runs with the updated simulator completed through the last READY response in **117.483 s** and **119.754 s**. Both had zero socket timeouts and no ordinary retries. The first used 54 extra requests to recover slow operations. The second used none. Each produced 200 unique assignments and 100 waiting orders. This measures an adaptive client against the same application, with the final order launched earlier. [See the full timing comparison](docs/BENCHMARKS.md#5-why-36-requests-timed-out).
+
 The Dec 23 local multi-restaurant run placed 300 orders across 12 test restaurants in 119.59 seconds. All 100 riders took two orders from different restaurants. PostgreSQL confirmed 200 distinct assignments, zero incorrect batch links and 100 waiting jobs. GPS p95 was 70 ms and READY-to-accept p95 was 1.04 seconds.
 
 The Dec 21 hosted run created 300 orders in 119.59 seconds by database timestamps. With 100 riders holding two slots each, 200 orders had distinct assignments and 100 stayed queued. No duplicate assignment or capacity violation was observed. The 95th percentile from READY event to offer creation was 134 ms. From the remote simulator, GPS requests measured 981 ms and READY request to acceptance measured 2.36 seconds at the 95th percentile. The client retried 36 socket timeouts. The final READY acknowledgement arrived 120.66 seconds after the run started.
@@ -160,6 +164,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 23, 2026 | Codex reviewed company engineering reports, implemented the bonus policies and Dispatch explanation, and compared them using isolated tests and a seeded route experiment. | [Design](docs/BONUS.md), [route lab](scripts/route_lab.py) and [results](docs/TEST_RESULTS.md) |
 | Dec 23, 2026 | Codex implemented two order-specific time checks, scoped route details to the viewer, added customer tracking and support tests, and traced a reservation deadlock to the proposed partner reference. | [Decision tests](tests/test_deadlines.py), [browser exercise](tests/browser/earlier.cjs) and [measurements](docs/TEST_RESULTS.md) |
 | Dec 23, 2026 | Codex researched delivery and overload cases, implemented heap-based rider selection and offline bitmask pairing, added staffing advice, measured overload and wrote the interview notes. | [Research](docs/RESEARCH.md), [benchmarks](docs/BENCHMARKS.md) and [browser test](tests/browser/comparison.cjs) |
+| Dec 23, 2026 | Codex investigated correlated socket stalls, added deadline pacing and bounded duplicate requests to the simulator, then retested the hosted API. | [Interview answer](docs/interview/TIMEOUTS.md) and [results](docs/BENCHMARKS.md#5-why-36-requests-timed-out) |
 
 `AI_MODEL=local` uses a small English multinomial Naive Bayes model. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. No model can supply order IDs or write statuses. The response is rendered from authenticated data. Unconfirmed delay causes return UNKNOWN. To opt into a gateway model, configure a tool-capable model ID and an authorized gateway account. Only the question and tool definitions leave the app in that mode. Avoid personal details in questions.
 

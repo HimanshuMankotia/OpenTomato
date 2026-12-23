@@ -10,10 +10,14 @@ import random
 import statistics
 import time
 from collections import Counter
+from datetime import UTC, datetime
+from itertools import pairwise
 from uuid import uuid4
 
 import aiohttp
 from dotenv import load_dotenv
+
+from scripts.transport import Pacer, Transport, percentile
 
 load_dotenv()
 
@@ -30,15 +34,26 @@ def operation(path):
     return "other"
 
 
+def replay_safe(path, headers, data, raw):
+    """Permit speculative duplicates only for operations protected by the server."""
+    kind = operation(path)
+    if kind == "create_order":
+        return bool(headers.get("Idempotency-Key"))
+    if kind == "payment":
+        return bool(raw and headers.get("X-Signature"))
+    if kind == "location":
+        return bool(data and data.get("captured_at"))
+    if kind == "set_status":
+        return bool(data and data.get("status") in ("ACCEPTED", "READY"))
+    return kind in ("read_order", "offers", "accept")
+
+
 async def run(args):
     n, m = args.orders, args.riders
     lat, lng = args.lat, args.lng
     secret = os.environ["WEBHOOK_SECRET"].encode()
-    async with aiohttp.ClientSession(
-        base_url=args.url.rstrip("/") + "/api/",
-        connector=aiohttp.TCPConnector(limit=36, keepalive_timeout=8),
-        timeout=aiohttp.ClientTimeout(total=30, sock_read=8),
-    ) as client:
+    pacer = Pacer(n, args.seconds, args.uniform)
+    async with Transport(args.url, hedge=not args.no_hedge) as client:
         retries = Counter()
         retry_operations = Counter()
 
@@ -55,31 +70,35 @@ async def run(args):
             # Preserve checkout keys and webhook bytes. Reconcile ambiguous 409s by reading back.
             for attempt in range(4):
                 try:
-                    async with client.request(method, path, headers=h, json=data, data=raw) as res:
-                        if res.status == 409 and attempt and path.endswith("/status"):
-                            view = await call(path.removesuffix("/status"), actor)
-                            if view["status"] == data["status"]:
-                                return view
-                        if res.status == 409 and attempt and raw:
-                            oid = json.loads(raw)["data"]["order_id"]
-                            view = await call("orders/" + oid, shop_for[oid])
-                            if view["payment_status"] == "SUCCEEDED":
-                                return view
-                        if res.status in (429, 503) and "Retry-After" in res.headers:
-                            # A time-sensitive offer can expire while we sleep.
-                            if attempt < 3 and not path.endswith("/accept") and path != "eval/actors":
-                                wait = int(res.headers["Retry-After"])
-                                record_retry(path, str(res.status))
-                                res.release()
-                                await asyncio.sleep(wait + random.uniform(0, 0.25 * 2**attempt))
-                                continue
-                        elif res.status in (502, 503, 504):
-                            raise aiohttp.ServerDisconnectedError(f"upstream {res.status}")
-                        if res.status >= 400:
-                            raise RuntimeError(
-                                f"{method} {path} {res.status} {(await res.text())[:180]}"
-                            )
-                        return await res.json()
+                    label = data["status"] if path.endswith("/status") else operation(path)
+                    status, retry_after, content = await client.request(
+                        method,
+                        path,
+                        label,
+                        headers=h,
+                        json=data,
+                        data=raw,
+                        replayable=attempt == 0 and replay_safe(path, h, data, raw),
+                    )
+                    if status == 409 and path.endswith("/status"):
+                        view = await call(path.removesuffix("/status"), actor)
+                        if view["status"] == data["status"]:
+                            return view
+                    if status == 409 and raw:
+                        oid = json.loads(raw)["data"]["order_id"]
+                        view = await call("orders/" + oid, shop_for[oid])
+                        if view["payment_status"] == "SUCCEEDED":
+                            return view
+                    if status in (429, 503) and retry_after is not None:
+                        if attempt < 3 and not path.endswith("/accept") and path != "eval/actors":
+                            record_retry(path, str(status))
+                            await asyncio.sleep(int(retry_after) + random.uniform(0, 0.25 * 2**attempt))
+                            continue
+                    elif status in (502, 503, 504):
+                        raise aiohttp.ServerDisconnectedError(f"upstream {status}")
+                    if status >= 400:
+                        raise RuntimeError(f"{method} {label} HTTP {status}")
+                    return json.loads(content)
                 except (
                     aiohttp.ClientConnectionError,
                     aiohttp.ClientPayloadError,
@@ -109,6 +128,8 @@ async def run(args):
         accepted = {}
         occupied = Counter()
         latencies = []
+        lifecycle = []
+        launched = []
         stop = asyncio.Event()
 
         async def fix(i, t):
@@ -118,12 +139,17 @@ async def run(args):
             await call(
                 f"riders/{riders[i]['id']}/location",
                 riders[i],
-                dict(lat=lat + offset * math.sin(theta), lng=lng + offset * math.cos(theta)),
+                dict(
+                    lat=lat + offset * math.sin(theta),
+                    lng=lng + offset * math.cos(theta),
+                    captured_at=datetime.now(UTC).isoformat(),
+                ),
             )
             gps.append(time.monotonic() - start)
 
         async def start_order(i):
-            await asyncio.sleep(max(0, start + i * args.seconds / n - time.monotonic()))
+            sent = time.monotonic()
+            launched.append(sent - start)
             customer = people["customers"][i % m]
             shop = shops[i % len(shops)]
             o = await call(
@@ -151,6 +177,10 @@ async def run(args):
                     ready_at[oid] = time.monotonic()
                 await call(f"orders/{oid}/status", shop, dict(status=state))
 
+            duration = time.monotonic() - sent
+            lifecycle.append(duration)
+            pacer.observed.append(duration)
+
         async def rider(i, r):
             uid = r["id"]
             await asyncio.sleep(i / m)
@@ -176,8 +206,18 @@ async def run(args):
         await asyncio.gather(*(fix(i, 0) for i in range(m)))
         start = time.monotonic()
         fleet = [asyncio.create_task(rider(i, r)) for i, r in enumerate(riders)]
-        await asyncio.gather(*(start_order(i) for i in range(n)))
-        submitted = time.monotonic() - start
+        try:
+            async with asyncio.TaskGroup() as submissions:
+                for i in range(n):
+                    await asyncio.sleep(pacer.delay(i, time.monotonic() - start))
+                    submissions.create_task(start_order(i))
+            submitted = time.monotonic() - start
+        except BaseException:
+            stop.set()
+            for task in fleet:
+                task.cancel()
+            await asyncio.gather(*fleet, return_exceptions=True)
+            raise
         for _ in range(60):
             if len(accepted) >= min(n, 2 * m):
                 break
@@ -190,15 +230,23 @@ async def run(args):
             restaurants_by_rider[uid].add(shop_for[oid]["id"])
         independent = {uid for uid, shops_seen in restaurants_by_rider.items() if len(shops_seen) > 1}
 
+        placed_events, ready_events = [], []
+
         async def check(oid):
             view = await call(f"orders/{oid}", shop_for[oid])
             assert view["rider_id"] == accepted.get(oid)
+            for name, target in (("PLACED", placed_events), ("READY", ready_events)):
+                stamps = [e["at"] for e in view["timeline"] if e["event"] == name]
+                assert len(stamps) == 1, f"Expected one {name} event"
+                target.append(datetime.fromisoformat(stamps[0]))
             assert sum(e["event"] == "RIDER_ASSIGNED" for e in view["timeline"]) == int(oid in accepted)
             if view["rider_id"] in independent:
                 assert not view["batch"] and view["stop_number"] is None, "False shared route"
             return view["dispatch_status"]
 
         states = Counter(await asyncio.gather(*(check(o) for o in ready_at)))
+        assert len(ready_at) == len(placed_events) == len(ready_events) == n
+        assert len(accepted) == min(n, m * 2), "Capacity was not filled"
 
         def p95(samples):
             return (
@@ -214,7 +262,30 @@ async def run(args):
                     riders=m,
                     restaurants=len(shops),
                     multi_restaurant_riders=len(independent),
-                    submission_seconds=round(submitted, 2),
+                    submission_seconds=round(submitted, 3),
+                    server_intake_span_s=round(
+                        (max(placed_events) - min(placed_events)).total_seconds(), 3
+                    ),
+                    server_placed_to_last_ready_s=round(
+                        (max(ready_events) - min(placed_events)).total_seconds(), 3
+                    ),
+                    server_max_placement_gap_s=round(
+                        max(
+                            ((b - a).total_seconds() for a, b in pairwise(sorted(placed_events))),
+                            default=0,
+                        ),
+                        3,
+                    ),
+                    pacing="uniform" if pacer.uniform else "deadline",
+                    budget_seconds=args.seconds,
+                    within_budget=submitted <= args.seconds,
+                    last_launch_seconds=round(max(launched), 3),
+                    final_drain_seconds=round(submitted - max(launched), 3),
+                    create_to_ready_p95_ms=round(1000 * percentile(lifecycle, 0.95)),
+                    hedge_enabled=not args.no_hedge,
+                    transport=client.report(),
+                    peak_occupancy_violations=sum(v > 2 for v in occupied.values()),
+                    assignment_events=len(accepted),
                     states=states,
                     max_load=max(occupied.values(), default=0),
                     gps_writes=len(gps),
@@ -227,7 +298,6 @@ async def run(args):
                 indent=2,
             )
         )
-        assert len(ready_at) == n and len(accepted) == min(n, m * 2), "Capacity was not filled"
 
 
 if __name__ == "__main__":
@@ -239,6 +309,12 @@ if __name__ == "__main__":
         "--restaurants", type=int, default=1, help="Rotate orders across 1 to 100 test kitchens"
     )
     parser.add_argument("--seconds", type=float, default=120)
+    parser.add_argument(
+        "--uniform", action="store_true", help="Use original fixed arrival spacing for comparison"
+    )
+    parser.add_argument(
+        "--no-hedge", action="store_true", help="Keep one shared pool and disable delayed duplicates"
+    )
     parser.add_argument("--lat", type=float, required=True)
     parser.add_argument("--lng", type=float, required=True)
     args = parser.parse_args()

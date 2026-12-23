@@ -139,3 +139,10 @@ When optional work reaches the local concurrency cap, support, comparisons and a
 - **Boundaries.** Each call to the evaluation actor endpoint creates a separate fleet. The web app uses this same contract and can reuse a fleet for a second delivery from the same pickup. There is no public admin signup. Shared test signing credentials and self-service actors belong only on the evaluation deployment. Access tokens live in the demo browser for six hours. Treat rider links as credentials and avoid personal customer data. Add identity onboarding, retention and cleanup jobs, per-city metrics and routing before real commercial use.
 
 [Design sources](docs/DESIGN.md) · [Test evidence](docs/TEST_RESULTS.md)
+
+
+## Simulator transport and timing
+
+The [benchmark driver](scripts/simulate.py) times the first scheduled order through the last READY acknowledgement. It separately reports the launch span, remaining time after the last launch and server event spans. It continues to verify payment, order history, counts and slot limits after the timed phase. Its [transport](scripts/transport.py) uses 27 normal connections and nine reserved for slow requests. Neither policy changes the hosted assignment worker or the deadlines on real offers.
+
+The driver admits a single delayed duplicate on the first attempt of a known replay-safe operation. Both attempts use the same input. Creation has the same key, payments retain the signed event, status conflicts are checked against the stored order, acceptance is idempotent for the same rider and offer, and duplicate location reports carry the original capture time. Provisioning has no replay identity and is excluded. Cancelling a local wait cannot undo a server commit. Server-side invariants still apply. See the [measurements and trade-offs](docs/BENCHMARKS.md#5-why-36-requests-timed-out).

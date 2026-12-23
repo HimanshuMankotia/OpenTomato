@@ -2,6 +2,10 @@
 
 The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
 
+## December 23, 2026 - Hosted benchmark recovery
+
+Two hosted 300-order runs with 100 moving riders completed through the final READY response in 117.483 s and 119.754 s. Both kept 200 distinct assignments, 100 waiting orders and at most two jobs per rider. Neither had a socket timeout. The first used 54 delayed duplicates. The second needed none. The [diagnostic and controls](BENCHMARKS.md#5-why-36-requests-timed-out) explain the changed arrival schedule and the uncertainty about network failures. The final driver passed 85 local tests including [scheduler and real socket tests](../tests/test_simulator.py).
+
 ## December 23, 2026 - Algorithm verification
 
 The combined build passed 78 isolated tests. The [algorithm checks](BENCHMARKS.md#rider-selection-after-switching-to-a-heap) cover nearest-rider ordering, lock fallback and the exact matching optimum. The final local 300-order run finished through READY in 119.65 seconds with 200 distinct assignments, 100 searching, no retries and no capacity violations. The [browser comparison](../tests/browser/comparison.cjs) passed at 1,366 and 390 pixels.

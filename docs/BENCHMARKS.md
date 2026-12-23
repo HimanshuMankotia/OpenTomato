@@ -130,3 +130,31 @@ node earlier.cjs http://127.0.0.1:8000 12.971 77.594
 ```
 
 Only run hosted workloads on an approved evaluation deployment with the matching test configuration. These measurements cannot establish 50,000-order daily availability or hidden evaluator results.
+
+## 5. Why 36 requests timed out
+
+On 23 December the hosted run at [53e6d00](https://github.com/HimanshuMankotia/OpenTomato/commit/53e6d00) recovered from 36 socket read timeouts. They affected 21 offer polls, ten GPS updates, two creates, two status changes and one acceptance. Neon recorded an 8.641 s gap between creations. The first and last creations were 119.591 s apart, but the last READY event was at 120.461 s. The final client acknowledgement was at 120.770 s.
+
+**Connection diagnosis.** A temporary instrumented repeat traced admission, connection reuse, header sends and response times. It observed two waves of exactly 36 stalled application requests. All 72 used existing sockets. The first wave sent at 28.134–31.242 s, the second at 90.807–92.192 s. Each occupied the entire pool until the eight-second read timeout released connections. Fresh, independent database health checks succeeded six times during each eight-second window. Fresh static requests also succeeded, while a separate reused static connection stalled. A 50 ms event-loop monitor saw no interval over 100 ms. Neon showed two corresponding gaps in order arrivals. This explains why failures arrived in groups of 36 across unrelated operations. The evidence does not identify which network hop lost progress. No server exception was reported for the original interval.
+
+**Deadline diagnosis.** Uniform spacing starts the last order at 299 × 120 / 300 = 119.6 seconds. That leaves 400 ms for create, signed payment, restaurant acceptance and READY. Traced median send-to-response times were 274, 266, 274 and 312 ms respectively. In that repeat the final order actually started at 119.604 s and finished at 120.930 s. The two timeout bursts had already ended. The schedule alone can explain the overrun.
+
+**Experiments.** All runs used one restaurant, 300 paid orders, 100 moving riders and two slots. These are sequential field observations with changing network conditions. The diagnostic run added independent health and static requests. Experimental transports were discarded after comparison.
+
+| Trial | Final READY response | Transport outcome |
+| --- | ---: | --- |
+| Original uniform run | 120.770 s | 36 recovered socket read timeouts |
+| Instrumented uniform repeat | 120.930 s | 72 socket read timeouts across two waves |
+| Staggered rotation, uniform | 120.801 s | 34 socket read timeouts |
+| Fresh connections, deadline pacing | 115.719 s | Four total timeouts and one read timeout, 6,562 fresh sends |
+| Short HTTP/2 groups, deadline pacing | 118.484 s | 45 read timeouts, READY-to-accept p95 11,133 ms |
+| Reserved connections, deadline pacing | 117.483 s | No timeouts, 54 delayed copies and no ordinary retries |
+| Final repeat, same policy | 119.754 s | No timeouts, delayed copies or ordinary retries across 7,162 sends |
+
+**What changed.** [transport.py](../scripts/transport.py) admits 27 primary requests and keeps nine additional connections available within the same limit of 36. One extra copy can race the original after four times the rolling p95 of up to 128 recent primary durations, clamped to 1–3 seconds. The transport waits for a usable result and cancels the remaining local wait. It preserves the eight-second socket read timeout. A slow original can still reach the server. This is why only known replay-safe requests qualify. Read conflicts on a duplicate payment or transition are reconciled against authenticated order state. The first corrected run issued 54 extra copies among 7,012 sends, about 0.77%. All 54 copies returned first. Their original waits were cancelled, so their eventual outcomes are unknown.
+
+The [scheduler](../scripts/simulate.py) reserves the p95 of the most recent 64 complete order lifecycles plus the gap between p95 and median, with a floor of one original interval. It divides the remaining launch budget across the outstanding orders. Intervals stay between half the original spacing and the original spacing. A network stall cannot trigger an unbounded catch-up burst. For a fixed window the per-launch work is bounded. The deadline can still be missed if conditions deteriorate. No order launches before the timer starts. No acknowledgement is omitted.
+
+**Final repeat.** The last order launched at 118.326 s. Its remaining work took 1.428 s through the last READY response. The API timelines showed a PLACED span of 118.324 s and 119.457 s from first PLACED to last READY. The largest gap was 0.786 s. All 300 orders had exactly one PLACED and one READY event, 200 unique assignments matched the rider acknowledgements and 100 remained searching. Maximum load was two. GPS p95 was 531 ms over 2,435 updates. Client READY-to-accept p95 was 2,621 ms. The first corrected run also passed all order checks, with a 2.422 s maximum placement gap, GPS p95 of 824 ms and READY-to-accept p95 of 2,699 ms. The last run did not experience a comparable socket failure wave.
+
+**How to reproduce.** Use the 300-order simulator command in section 3 with an authorised evaluation URL. The default enables both changes. Add `--uniform` to preserve the old arrival times, `--no-hedge` to disable duplicate requests or both for a control. The client reports timing, request counts, extra attempts and per-operation failures. These changes are confined to the simulator. Meeting the client deadline partly reflects starting the final order earlier. It does not prove a faster production backend or eliminate the underlying network risk. The hosted tests use synthetic data and leave isolated test cohorts in place.
