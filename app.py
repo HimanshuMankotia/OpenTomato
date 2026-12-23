@@ -117,7 +117,6 @@ def create(
     u=Depends(auth),
 ):
     require(key.strip(), 422, "INVALID_KEY", "A non-blank idempotency key is required.")
-    limit("order", str(u.id))
     row, new = orders.create(u, body, key)
     if new:
         return tracking.render(row)

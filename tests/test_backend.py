@@ -68,6 +68,21 @@ def test_concurrent_ready_publishes_one_job_and_event(api, monkeypatch):
         )
 
 
+def test_checkout_quota_rejects_before_inserting_order(api, monkeypatch):
+    customer, shop, _, _ = setup(api)
+    monkeypatch.setitem(limits.BUDGETS, "order", (1, 1))
+    first = create(api, customer, shop, "first")
+    assert first.status_code == 201
+    denied = create(api, customer, shop, "second")
+    assert denied.status_code == 429 and int(denied.headers["Retry-After"]) > 0
+    assert (
+        api.post("/api/payments/eval/" + first.json()["id"], headers=headers(customer)).status_code
+        == 429
+    )
+    with db() as c:
+        assert one(c, "SELECT count(*) AS n FROM orders WHERE customer_id=%s", customer["id"])["n"] == 1
+
+
 def test_cancelled_receipt_is_reviewed_once_without_marking_paid(api):
     customer, shop, _, _ = setup(api)
     order = create(api, customer, shop).json()

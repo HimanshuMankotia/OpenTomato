@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from . import dispatch
 from .core import Error, one, require, standalone, token
+from .limits import BUDGET_SQL, budget_args, check_budget
 from .models import Payment
 
 
@@ -42,16 +43,18 @@ def actors(c, body):
 
 
 def create(u, b, key):
-    u.check("customer")
-    require(b.customer_id in (None, u.id), 403, "FORBIDDEN", "Cannot order for another customer.")
+    correct_customer = b.customer_id in (None, u.id)
     payload = b.model_dump(mode="json")
     fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     # Use one statement for the pickup lookup, insertion and initial event.
     # ON CONFLICT can see an uncommitted rival invisible to this statement's
     # snapshot. A losing writer reads the committed fingerprint separately.
     row = standalone(
-        """WITH shop AS (
+        "WITH budget AS ("
+        + BUDGET_SQL
+        + """), shop AS MATERIALIZED (
             SELECT id,lat,lng FROM actors WHERE id=%s AND role='restaurant' AND fleet=%s
+              AND %s AND EXISTS (SELECT 1 FROM budget WHERE retry_after=0)
         ), created AS (
             INSERT INTO orders(fleet,customer_id,restaurant_id,idempotency_key,fingerprint,
                 total,items,pickup_lat,pickup_lng,lat,lng,prep_minutes)
@@ -62,10 +65,13 @@ def create(u, b, key):
         ), logged AS (
             INSERT INTO events(order_id,event) SELECT id,'PLACED' FROM created RETURNING id,event,at
         )
-        SELECT o.*,false AS surge,jsonb_build_array(to_jsonb(e)) AS timeline
-        FROM shop LEFT JOIN created o ON true LEFT JOIN logged e ON true""",
+        SELECT o.*,budget.retry_after,shop.id IS NOT NULL AS found,
+            false AS surge,jsonb_build_array(to_jsonb(e)) AS timeline
+        FROM budget LEFT JOIN shop ON true LEFT JOIN created o ON true LEFT JOIN logged e ON true""",
+        *budget_args("order", u.id),
         b.restaurant_id,
         u.fleet,
+        u.role == "customer" and correct_customer,
         u.fleet,
         key,
         fingerprint,
@@ -76,7 +82,10 @@ def create(u, b, key):
         b.prep_minutes,
         u.id,
     )
-    require(row, 404, "RESTAURANT_NOT_FOUND", "Restaurant not found in this fleet.")
+    check_budget(row)
+    u.check("customer")
+    require(correct_customer, 403, "FORBIDDEN", "Cannot order for another customer.")
+    require(row["found"], 404, "RESTAURANT_NOT_FOUND", "Restaurant not found in this fleet.")
     if row["id"] is not None:
         return row, True
     orig = standalone(
@@ -96,7 +105,8 @@ def transition(c, u, oid, status):
     # so it includes events committed while waiting for this order.
     with c.pipeline():
         locked = c.execute(
-            """SELECT id,fleet,customer_id,restaurant_id,rider_id,status,paid
+            """SELECT id,fleet,customer_id,restaurant_id,rider_id,status,paid,
+                      clock_timestamp() AS locked_at
                FROM orders WHERE id=%s FOR UPDATE""",
             (oid,),
         )
@@ -128,7 +138,8 @@ def transition(c, u, oid, status):
         )
         require(o["paid"], 409, "PAYMENT_REQUIRED", "Verify payment before accepting the order.")
         if status in ("ACCEPTED", "READY"):
-            return kitchen_change(c, oid, status)
+            due = o["locked_at"] if status == "READY" else None
+            return kitchen_change(c, oid, status, due)
         if status == "DELIVERED":
             dispatch.release(c, o)
     c.execute(
@@ -139,30 +150,33 @@ def transition(c, u, oid, status):
     )
 
 
-def kitchen_change(c, oid, status):
-    """The locked, paid order cannot have a rider before its first READY commit."""
-    row = one(
-        c,
-        """WITH changed AS (
+KITCHEN_SQL = """WITH changed AS (
             UPDATE orders SET status=%s,updated_at=clock_timestamp() WHERE id=%s RETURNING *
         ), logged AS (
             INSERT INTO events(order_id,event) SELECT id,status FROM changed RETURNING id,event,at
         ), queued AS (
-            INSERT INTO dispatch_jobs(order_id,fleet)
-            SELECT id,fleet FROM changed WHERE status='READY' RETURNING due
+            INSERT INTO dispatch_jobs(order_id,fleet,due)
+            SELECT id,fleet,%s::timestamptz FROM changed WHERE status='READY'
         )
-        SELECT o.*,false AS surge,false AS pending,q.due,
+        SELECT o.*,false AS surge,false AS pending,
             (SELECT jsonb_agg(to_jsonb(history) ORDER BY history.id)
              FROM (SELECT id,event,at FROM events WHERE order_id=o.id
                    UNION ALL SELECT id,event,at FROM logged) history) AS timeline
-        FROM changed o LEFT JOIN queued q ON true""",
-        status,
-        oid,
-    )
-    if row["due"] is not None:
-        # The row lock is held until publish succeeds. A lost ack aborts all three writes.
-        dispatch.publish(oid, row["due"])
-    return row
+        FROM changed o"""
+
+
+def kitchen_change(c, oid, status, due):
+    """The locked, paid order cannot have a rider before its first READY commit."""
+    if due is None:
+        return one(c, KITCHEN_SQL, status, oid, due)
+    # Both paths use the same database timestamp. Send the SQL before
+    # awaiting the broker so its round trip overlaps the database work.
+    # A consumer waits on the order lock until commit. Failed SQL or
+    # publication rolls back the job, so a stray callback has no matching job.
+    with c.pipeline():
+        changed = c.execute(KITCHEN_SQL, (status, oid, due))
+        dispatch.publish(oid, due)
+    return changed.fetchone()
 
 
 def verify(raw, signature):
