@@ -2,6 +2,14 @@
 
 The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
 
+## December 24, 2026 · Forecast evidence and geographic reserve
+
+All 93 tests passed locally on PostgreSQL 19 in 26.30 seconds. The coverage regression used three waiting orders and two slots shared by the destination and donor circles. The shared slots could serve the destination. The donor could lend only after those slots were removed from its supply count and the remaining slots covered its own demand, error and spare. Two READY arrivals in the same historical interval produced no forecast. Moving one arrival to a distinct interval enabled the forecast. Existing regressions exercised both drop orders and the normal and extended radius limits.
+
+The offline 30-run route lab reproduced 900.68 delivery km per 300 orders for solo trips, 964.80 for blind consecutive pairing and 688.50 for optimal guarded pairing in groups of ten. Blind pairing exceeded the added-delay limit in 3,798 of 4,500 attempts. The independent fleet replay reproduced the 30-seed distance and wait trade-off, plus the [opposite-demand counterexample](BENCHMARKS.md#mean-of-30-runs-per-policy). These are synthetic estimates. The browser comparison passed at desktop and mobile widths with two seeds and wider search toggled.
+
+The production build now applies migrations without running a load test. The single-use Vercel build probe and its extra runtime dependency were removed after the probe commit. The configured live migration sequence ends at `003_fleet_due.sql`.
+
 ## December 23, 2026 - Backend workload
 
 The local PostgreSQL 19 suite passed 90 tests in 22.80 seconds, including [five new checks](../tests/test_backend.py) for admission, grouped demand, candidate pruning and rollback. The [fixed workload](BENCHMARKS.md#6-backend-query-cost) used 31.4% fewer application SQL calls. The client and transport are unchanged for this comparison.

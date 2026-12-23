@@ -37,7 +37,7 @@ Seeds 0–29, 48 orders each, 1,440 distinct generated orders replayed three tim
 | Runs with longer distance than standard | 0 | 0 | 19 |
 | Duplicates / capacity violations | 0 / 0 | 0 / 0 | 0 / 0 |
 
-The wider search cut mean wait by 37.9% against the individual-trip policy but increased distance by 0.7%. Pairing can save delivery legs while the extra approach and return from another area consume those savings. The high missed-target count shows that batching cannot solve sustained undersupply. It can reject an unsafe pair and still have to dispatch a late solo order.
+The wider search cut mean wait by 37.9% against the individual-trip policy and increased distance by 0.7%. Extra approach and return travel can consume the savings from pairing. On opposite-demand seed 105, adding wider search to local pairing reduced mean wait from 4.42 to 2.56 minutes, increased distance from 2.985 to 3.590 km per order and increased missed targets from three to four. All 48 orders completed in each policy. This case shows why a shorter average wait is insufficient to choose a radius or staffing policy.
 
 ### Larger simulated case
 

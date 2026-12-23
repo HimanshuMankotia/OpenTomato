@@ -146,7 +146,7 @@ def test_coverage_is_admin_only_and_withholds_sparse_advice(api):
     remote = near | {"lat": near["lat"] + 0.04}
     for rider in (a, b):
         ping(api, rider, remote)
-    order = ready(api, u, s)
+    order, _, _ = [ready(api, u, s) for _ in range(3)]
     path = f"/api/ops/coverage/{order['id']}"
     assert api.get(path, headers=headers(u)).status_code == 403
     admin = {"token": token(uuid4(), "admin", uuid4())}
@@ -158,24 +158,38 @@ def test_coverage_is_admin_only_and_withholds_sparse_advice(api):
 
     assert inspect()["outlook"] == "SHORTAGE"
     assert inspect()["suggestion"] is None
-    # A historical READY arrival, followed by two empty intervals in the
-    # donor area. Close this test order so it contributes no current demand.
-    old = ready(api, u, s)
-    assert status(api, admin, old, "CANCELLED").is_success
+    # Two arrivals in one old interval cannot establish a forecast.
+    old = [ready(api, u, s) for _ in range(2)]
+    for item in old:
+        assert status(api, admin, item, "CANCELLED").is_success
+    ids = [item["id"] for item in old]
     with db() as c:
-        c.execute("UPDATE orders SET pickup_lat=%s WHERE id=%s", (remote["lat"], old["id"]))
+        c.execute("UPDATE orders SET pickup_lat=%s WHERE id=ANY(%s::uuid[])", (remote["lat"], ids))
         c.execute(
             """UPDATE events SET at=date_bin('5 minutes', now(), timestamptz '2000-01-01 UTC')
-                     - interval '12 minutes' WHERE order_id=%s AND event='READY'""",
-            (old["id"],),
+                     - interval '12 minutes' WHERE order_id=ANY(%s::uuid[]) AND event='READY'""",
+            (ids,),
         )
-    # Four local slots cannot lend two while protecting demand, error and reserve.
+    ping(api, third, remote)
     assert inspect()["suggestion"] is None
+    with db() as c:
+        c.execute(
+            """UPDATE events SET at=at+interval '10 minutes' WHERE order_id=%s AND event='READY'""",
+            (ids[0],),
+        )
+    # The middle rider is within both circles. Counting its two slots twice
+    # would approve a loan from the donor area despite an inadequate reserve.
+    ping(api, third, near | {"lat": near["lat"] + 0.02})
+    # Four local slots cannot lend two while protecting demand, error and reserve.
+    overlap = inspect()
+    assert overlap["target"]["free_slots"] == 2
+    assert overlap["outlook"] == "SHORTAGE" and overlap["suggestion"] is None
     ping(api, third, remote)
     suggestion = inspect()["suggestion"]
     assert suggestion["slots_after"] == 4 and suggestion["travel_seconds"] > 0
     assert not any(offers(api, r) for r in (a, b, third))
     ping(api, a)
+    ping(api, third, near)
     assert inspect()["outlook"] == "COVERED"
 
 

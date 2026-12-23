@@ -8,8 +8,8 @@ A rider with one active delivery can still carry another. I count paid READY ord
 
 **Can you predict the next spike?**
 
-I smooth up to six completed five-minute arrival counts, weighting the newest count 40%. Missing intervals after the first observation count as zero. Sparse history yields no forecast.
+I smooth up to six completed five-minute arrival counts, weighting the newest count 40%. I require arrivals in two intervals across at least three completed intervals. If all 40 arrivals came in one burst, intervening zeroes alone cannot establish enough demand history for staffing advice. Once the evidence threshold is met, the calculation includes those empty intervals. With at most six bins, forecast cost is bounded.
 
 **How do you protect neighbouring areas?**
 
-I examine up to three nearby idle riders. I remove overlapping supply and reserve slots for local demand, forecast error and one spare. Insufficient evidence means no recommendation. Selection is linear in candidates for a fixed shortlist. Advice never moves a rider.
+I examine up to three nearby idle riders. I remove the slots of riders who already cover the destination before calculating what the neighbouring area can spare. With six apparent donor slots and two already shared, lending two would leave just two exclusive slots. The regression verifies that advice is withheld until the origin can retain enough slots for its waiting orders, expected arrivals, forecast error and one spare. Selection is linear in candidates for a fixed shortlist. The forecast informs a read-only suggestion.

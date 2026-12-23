@@ -11,7 +11,9 @@ MIN_RUSH = max(1, int(os.getenv("SURGE_MIN_ORDERS", "2")))
 
 def forecast(counts):
     """Predict READY arrivals in the next five minutes. Missing trailing bins are zero."""
-    if not counts or max(counts) < 2:
+    # One occupied bin, even if several empty intervals follow it, is
+    # insufficient evidence for recommending a change in rider coverage.
+    if len(counts) < 2 or max(counts) < 2:
         return None
     previous = None
     estimate = counts[max(counts)]

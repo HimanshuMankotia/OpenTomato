@@ -122,6 +122,8 @@ def test_pressure(n, free, level, expanded):
 
 def test_new_zone_has_no_forecast_and_missing_intervals_count_as_zero():
     assert pressure.forecast({1: 3}) is None
+    assert pressure.forecast({5: 40}) is None
+    assert pressure.forecast({1: 3, 0: 4}) is None
     prediction = pressure.forecast({2: 5, 0: 1})
     assert math.isclose(prediction["next_5m"], 2.2)
     assert prediction["last_absolute_error"] == 2
