@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -45,7 +45,7 @@ def race(fn, n=24):
 def setup(api, capacity=2, n=2):
     a = api.post(
         "/api/eval/actors",
-        json=dict(riders=n, restaurants=1, customers=2, near=near, rider_capacity=capacity),
+        json={"riders": n, "restaurants": 1, "customers": 2, "near": near, "rider_capacity": capacity},
     ).json()
     return a["customers"][0], a["restaurants"][0], a["riders"], a["customers"][1]
 
@@ -71,7 +71,7 @@ def sign(o, offset=0, amount=None):
     digest = hmac.new(
         os.environ["WEBHOOK_SECRET"].encode(), ts.encode() + b"." + raw, "sha256"
     ).hexdigest()
-    return dict(content=raw, headers={"X-Signature": f"t={ts},v1={digest}"})
+    return {"content": raw, "headers": {"X-Signature": f"t={ts},v1={digest}"}}
 
 
 def status(api, a, o, next):
@@ -165,6 +165,7 @@ dispatch.process(UUID(sys.argv[1]))
 """,
             o["id"],
         ],
+        check=False,
         timeout=20,
     )
     assert child.returncode == 73
@@ -315,7 +316,7 @@ def test_parked_job_ignores_duplicates_until_fresh_gps(api, broker):
 
 
 def test_checkout_and_payment_races(api):
-    u, s, rs, other = setup(api)
+    u, s, _, other = setup(api)
     copies = race(lambda _: create(api, u, s, "checkout"), 100)
     assert sorted(r.status_code for r in copies) == [200] * 99 + [201]
     assert len({r.json()["id"] for r in copies}) == 1
@@ -340,6 +341,45 @@ def test_checkout_and_payment_races(api):
     assert status(api, s, o, "READY").status_code == 409
     assert status(api, s, o, "ACCEPTED").status_code == 200
     assert status(api, s, o, "CANCELLED").status_code == 200
+
+
+def test_support_authorizes_before_routing_and_ignores_gateway_facts(api, monkeypatch):
+    from tomato import support
+
+    customer, shop, _, other = setup(api)
+    order = create(api, customer, shop).json()
+    request = {"order_id": order["id"], "question": "Why is my order late?"}
+    sent = []
+
+    class Reply:
+        def raise_for_status(self):
+            return self
+
+        def json(self):
+            message = {
+                "content": "Delivered yesterday.",
+                "tool_calls": [{"function": {"name": "classify_delivery_delay"}}],
+            }
+            return {"choices": [{"message": message}]}
+
+    def gateway(*args, **kwargs):
+        sent.append(kwargs["json"])
+        return Reply()
+
+    monkeypatch.setenv("AI_MODEL", "test-model")
+    monkeypatch.setenv("AI_GATEWAY_API_KEY", "mock-only")
+    monkeypatch.setattr(support.httpx, "post", gateway)
+    url = "/api/support/ask"
+    assert api.post(url, headers=headers(other), json=request).status_code == 404
+    assert not sent
+    result = api.post(url, headers=headers(customer), json=request).json()
+    assert result["router"] == "ai_gateway" and len(sent) == 1
+    assert result["status"] == "PLACED" and result["delay_reason"] == "PAYMENT_PENDING"
+    assert "yesterday" not in result["answer"]
+    payload = json.dumps(sent[0])
+    assert request["question"] in payload
+    for private in (order["id"], customer["id"], customer["token"], shop["id"], str(near["lat"])):
+        assert private not in payload
 
 
 def test_parallel_timeout_late_accept_and_delivery(api):
@@ -510,7 +550,8 @@ def test_incompatible_destinations_use_independent_slots(api):
 @pytest.mark.parametrize("after_pickup", [False, True])
 def test_two_independent_slots_under_contention(api, after_pickup):
     actors = api.post(
-        "/api/eval/actors", json=dict(riders=1, restaurants=2, customers=1, near=near, rider_capacity=2)
+        "/api/eval/actors",
+        json={"riders": 1, "restaurants": 2, "customers": 1, "near": near, "rider_capacity": 2},
     ).json()
     r, u = actors["riders"][0], actors["customers"][0]
     shop, other_shop = actors["restaurants"]
@@ -608,7 +649,7 @@ def test_reordered_location_updates_and_stream_access(api):
     assert api.get(path + "/track").status_code == 401
     assert api.get(path + "/track", headers=headers(other)).status_code == 404
     assert api.get(path + "/track", headers=headers(r)).status_code == 403
-    base = datetime.now(timezone.utc)
+    base = datetime.now(UTC)
     fixes = [
         near
         | {"lng": near["lng"] + i / 10000, "captured_at": (base + timedelta(milliseconds=i)).isoformat()}

@@ -6,6 +6,19 @@ header .bar {
   display: flex;
   flex-wrap: nowrap;
 }
+header::after {
+  content: "";
+  display: block;
+  height: 12px;
+  background: conic-gradient(
+      from 90deg,
+      var(--paper) 25%,
+      #ec4827 0 50%,
+      var(--paper) 0 75%,
+      #ec4827 0
+    )
+    0 0 / 12px 12px;
+}
 .top {
   display: flex;
   gap: 32px;
@@ -52,8 +65,13 @@ input {
 }
 #notice {
   font-size: 14px;
-  margin: 0 0 14px;
-  font-weight: 600;
+  color: var(--ink);
+  margin: 0 0 20px;
+  padding: 12px 16px;
+  font-weight: 700;
+  border: 1px solid var(--ink);
+  border-radius: 12px;
+  background: #ffedbc;
 }
 .grid {
   display: grid;
@@ -66,13 +84,13 @@ input {
 .checks,
 details {
   padding: 26px;
-  border: 1px solid var(--line);
+  border: 1.5px solid var(--ink);
+  box-shadow: 2px 3px 0 var(--ink);
   background: white;
   border-radius: 22px;
 }
 .summary {
-  background: #e3f4e8;
-  border-color: #cfe9d7;
+  background: #c8eed3;
 }
 .summary .kicker,
 .good,
@@ -138,6 +156,13 @@ figcaption,
   height: 100%;
   background: #55645e;
   border-radius: 10px;
+  transform-origin: left;
+  animation: grow 0.42s ease-out;
+}
+@keyframes grow {
+  from {
+    transform: scaleX(0);
+  }
 }
 figure + figure .track div {
   background: #157557;
@@ -269,7 +294,6 @@ summary {
 }
 .summary.longer {
   background: #fff0da;
-  border-color: #f1dac1;
 }
 .longer .kicker,
 .longer p {

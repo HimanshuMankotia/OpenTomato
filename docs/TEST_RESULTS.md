@@ -2,6 +2,28 @@
 
 The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
 
+## December 25, 2026 · Release checks
+
+Local PostgreSQL 19 passed 98 tests in 37.11 seconds. Four browser exercises covered the [guide and cancellation](../tests/browser/overview.cjs), [paired rider and SSE recovery](../tests/browser/pairing.cjs), [stop privacy](../tests/browser/earlier.cjs) and [seeded comparisons](../tests/browser/comparison.cjs). The guide and sample stops sent zero application writes. An idle ten-minute browser clock advance produced no further health requests. The first browser test counted unrelated traffic outside the app. Restricting that assertion to the application's origin confirmed only two writes at checkout, provisioning and order creation.
+
+The [privacy test](../tests/test_delivery.py) verified that another customer's request never reached the stubbed model. A valid request sent no order ID, customer ID, customer token, restaurant ID or pickup latitude as model context. The stub returned false delivery prose. The reply was rendered from the unpaid order instead. This checks server-supplied context. A user can still type personal information into the question.
+
+The [overload tests](../tests/test_bonus.py) admitted five of 24 parallel requests against a five-token test bucket. Excess GPS from one rider returned 429 and a retry hint while a second rider's fix succeeded. With one optional slot held, four support and four analytics requests returned 503 with retry hints. A separate order still reached delivery, then support recovered.
+
+The [offline evaluation](../scripts/evaluate_decisions.py) scored the local classifier on 25 additional English questions. It got 5/5 status and 4/5 in each of location, ETA, delay and history. The misses were a request to locate the person bringing food, an ETA request mentioning an order, a question about what was holding dinner up and a timeline request mentioning delivery. Both required phrases pass their own tests. This sample measures tool selection only.
+
+For the forecast, each synthetic replay generated 300 READY times with 12 riders and seed 42. I discarded the partial final bin and appended six empty five-minute bins to model a lull. Each prediction used at most six earlier completed bins. Both algorithms were scored on the same covered targets. Errors are mean absolute errors in orders per five minutes.
+
+| Arrival pattern | Covered / total | Exponential smoothing | Repeat previous count |
+| --- | ---: | ---: | ---: |
+| Steady | 81 / 85 | 0.538 | 0.519 |
+| Rush | 19 / 23 | 3.311 | 2.211 |
+| Opposite drops | 64 / 68 | 1.285 | 1.531 |
+
+The simpler reference won on two patterns. The forecast stays advisory. Actual dispatch uses current waiting orders and fresh available slots. These generated sequences do not measure future demand in a real city.
+
+The [geography report](DEPLOYMENT_GEOGRAPHY.md) includes both failed Jio deadlines and all the comparison settings. The UI release leaves the dispatch worker, payment contract, evaluation simulator and region configuration unchanged.
+
 ## December 24, 2026 · Checkout pipeline and connection controls
 
 The [latest backend release](https://github.com/HimanshuMankotia/OpenTomato/commit/bb35992) passed 97 tests locally on PostgreSQL 19 and [97 tests on PostgreSQL 17](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/51438501834). The new quota test verifies that a rejected create writes no order and shares its budget with evaluation checkout. Existing concurrent READY and lost publication acknowledgement tests passed with the pipelined write. The fixed local profile counted eight application SQL calls through READY, down from nine.

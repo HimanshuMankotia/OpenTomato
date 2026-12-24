@@ -4,6 +4,8 @@
 
 OpenTomato dispatches paid food orders to nearby riders. Every active offer reserves a real capacity slot in PostgreSQL. Customers see order changes, rider fixes and an estimated arrival time over Server-Sent Events.
 
+[Walkthrough questions](ARCHITECTURE.md#the-three-walkthrough-questions) · [Support and privacy](docs/interview/SUPPORT.md) · [Live UI](docs/interview/DEMO.md) · [Geography and failed runs](docs/DEPLOYMENT_GEOGRAPHY.md)
+
 ## Algorithm interview notes
 
 Each answer links to the implementation and explains one decision, its cost and the failure cases.
@@ -15,6 +17,8 @@ Each answer links to the implementation and explains one decision, its cost and 
 Open **Dispatch** for an order to inspect the last search radius, local waiting orders, free slots and elapsed kitchen, assignment and pickup times. For a confirmed pair, the rider can inspect both distance estimates and the percentage saved. Customers see only their own timing and whether a delivery comes first. The [bonus design and release guide](docs/BONUS.md) explains how to reproduce the result and how to deploy or roll back the policy.
 
 ## Try a delivery
+
+Choose **How it works** for a four-step guide that creates no orders. For a GPS-free demo, select **New delivery** and **Try two sample stops in Bengaluru**. The pins are editable. Enter the total, follow the steps below and use **Send one map position** near the restaurant when you reach the rider screen. The dashed line shows direct distance. It does not predict streets or traffic.
 
 1. Open **New delivery**. Set the restaurant near the rider, choose a drop-off on the map, enter an amount in rupees and place the order. The browser can use device location, a map click or coordinates. The initial viewport may be centered on an approximate area supplied by Vercel.
 2. Select **Confirm test payment**, then **Open restaurant**. Accept the order and mark the food ready.
@@ -118,6 +122,7 @@ npx playwright install chromium
 npm test -- http://127.0.0.1:8000 12.971 77.594
 node earlier.cjs http://127.0.0.1:8000 12.971 77.594
 node comparison.cjs http://127.0.0.1:8000
+node overview.cjs http://127.0.0.1:8000
 ```
 
 ## Feature status
@@ -142,6 +147,10 @@ For the 300-order replay, run `uv run python -m tomato.comparison --scenario rus
 An admin can inspect `GET /api/ops/coverage/{id}` for the pickup's shortage, five-minute forecast and potential spare rider. Advice can be absent when there is little history or the surrounding area needs its riders. No assignment is changed.
 
 ## Measurements and limits
+
+The [latest same-region run](docs/benchmarks/vercel-bb35992.json) finished in **119.760 s**. On one Windows laptop using Jio, [Virginia and isolated Singapore](docs/DEPLOYMENT_GEOGRAPHY.md) took **120.773 s** and **120.247 s**. Each used uniform pacing, 36 connections, an eight-second read timeout, all four checkout operations and no hedging. Both Jio runs exceeded the deadline. Neither exceeded capacity or double-assigned an order. Client location matters. The public demo uses Virginia.
+
+The [daily availability check](.github/workflows/demo-availability.yml) targets the production alias through January 31, 2027 IST. It reads the page, docs, API schema and database health without creating orders. [Workflow results](https://github.com/HimanshuMankotia/OpenTomato/actions/workflows/demo-availability.yml) are point-in-time checks. The free plans remain subject to usage limits and cold starts.
 
 **Uniform pacing with no hedging.** A [Vercel build client](docs/BENCHMARKS.md#hosted-client-comparison) using the public API measured **119.778 s** through the last READY response, down from **120.029 s**. It launched order 300 at 119.601 s. The 100 riders held 200 unique assignments and 100 orders waited at capacity. Both runs had zero retries and zero capacity violations. Checkout p95 went from 305 to 291 ms. GPS p95 rose from 91 to 102 ms. Both clients ran in the backend region. Other network paths can exceed the deadline.
 
@@ -173,6 +182,8 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 23, 2026 | Codex traced TCP retransmissions, indexed fleet deadlines, bounded queue repair and tested GPS rollback. | [GPS interview notes](docs/interview/GPS.md) and [regressions](tests/test_backend.py) |
 | Dec 24, 2026 | Codex reran the route lab, tested overlapping rider coverage, tightened the minimum forecast evidence and retired the one-time workload from production builds. | [Surge interview notes](docs/interview/SURGE.md) and [benchmark results](docs/BENCHMARKS.md) |
 | Dec 24, 2026 | Codex compared TCP counters with application latency, combined order writes, tested races and repeated the temporary hosted-client check. | [Checkout notes](docs/interview/CHECKOUT.md) and [hosted evidence](docs/BENCHMARKS.md#8-tcp-stalls-and-gps-latency) |
+| Dec 24, 2026 | Codex compared Virginia with a separate Singapore stack and profiled locks, SQL execution, publication and commit. | [Regional results and limitations](docs/DEPLOYMENT_GEOGRAPHY.md) |
+| Dec 25, 2026 | Codex redesigned the delivery walkthrough, added a read-only availability check, evaluated support and forecasting, and tested reconnects, private tool inputs and cancellation. | [Test record](docs/TEST_RESULTS.md), [browser checks](tests/browser/overview.cjs) and [offline evaluation](scripts/evaluate_decisions.py) |
 
 `AI_MODEL=local` uses a small English multinomial Naive Bayes model. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. No model can supply order IDs or write statuses. The response is rendered from authenticated data. Unconfirmed delay causes return UNKNOWN. To opt into a gateway model, configure a tool-capable model ID and an authorized gateway account. Only the question and tool definitions leave the app in that mode. Avoid personal details in questions.
 

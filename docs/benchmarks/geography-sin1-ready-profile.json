@@ -1,0 +1,95 @@
+{
+  "samples": [
+    {
+      "app": 532.8,
+      "ready_pool": 0.04,
+      "ready_lock": 4.36,
+      "ready_publish": 518.73,
+      "ready_write_window": 520.73,
+      "ready_commit": 2.36
+    },
+    {
+      "app": 41.1,
+      "ready_pool": 0.02,
+      "ready_lock": 3.18,
+      "ready_publish": 29.36,
+      "ready_write_window": 31.13,
+      "ready_commit": 2.02
+    },
+    {
+      "app": 86.7,
+      "ready_pool": 0.02,
+      "ready_lock": 4.07,
+      "ready_publish": 72.22,
+      "ready_write_window": 74.07,
+      "ready_commit": 2.07
+    },
+    {
+      "app": 51.4,
+      "ready_pool": 0.02,
+      "ready_lock": 3.15,
+      "ready_publish": 39.63,
+      "ready_write_window": 41.26,
+      "ready_commit": 2.19
+    },
+    {
+      "app": 50.8,
+      "ready_pool": 0.02,
+      "ready_lock": 3.09,
+      "ready_publish": 38.79,
+      "ready_write_window": 40.57,
+      "ready_commit": 2.27
+    },
+    {
+      "app": 37.3,
+      "ready_pool": 0.02,
+      "ready_lock": 3.03,
+      "ready_publish": 25.28,
+      "ready_write_window": 27.09,
+      "ready_commit": 2.38
+    },
+    {
+      "app": 39.2,
+      "ready_pool": 0.02,
+      "ready_lock": 4.25,
+      "ready_publish": 25.86,
+      "ready_write_window": 27.69,
+      "ready_commit": 2.24
+    },
+    {
+      "app": 41.5,
+      "ready_pool": 0.02,
+      "ready_lock": 3.06,
+      "ready_publish": 29.1,
+      "ready_write_window": 30.92,
+      "ready_commit": 2.32
+    }
+  ],
+  "failures": [],
+  "summary": {
+    "app": {
+      "median_ms": 46.15,
+      "p95_ms": 376.67
+    },
+    "ready_pool": {
+      "median_ms": 0.02,
+      "p95_ms": 0.03
+    },
+    "ready_lock": {
+      "median_ms": 3.17,
+      "p95_ms": 4.32
+    },
+    "ready_publish": {
+      "median_ms": 34.08,
+      "p95_ms": 362.45
+    },
+    "ready_write_window": {
+      "median_ms": 35.85,
+      "p95_ms": 364.4
+    },
+    "ready_commit": {
+      "median_ms": 2.25,
+      "p95_ms": 2.37
+    }
+  }
+}

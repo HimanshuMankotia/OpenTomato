@@ -21,6 +21,26 @@ const label = (s) =>
     .replaceAll("_", " ")
     .replace(/^./, (c) => c.toUpperCase());
 const closed = (o) => ["DELIVERED", "CANCELLED"].includes(o?.status);
+function distanceText(a, b) {
+  if (!a || !b) return "—";
+  const metres = L.latLng(point(a)).distanceTo(point(b));
+  return metres < 1000
+    ? Math.round(metres) + " m"
+    : (metres / 1000).toFixed(1) + " km";
+}
+function foreground(signal) {
+  return new Promise((resolve) => {
+    function resume() {
+      if (document.hidden && !signal.aborted) return;
+      document.removeEventListener("visibilitychange", resume);
+      signal.removeEventListener("abort", resume);
+      resolve();
+    }
+    document.addEventListener("visibilitychange", resume);
+    signal.addEventListener("abort", resume);
+    resume();
+  });
+}
 let toastTimer,
   page,
   controller,
@@ -59,7 +79,6 @@ if (location.hash.startsWith("#join/")) {
   }
   history.replaceState(null, "", "#rider");
 }
-data.sessions = data.sessions.filter((s) => s.exp > Date.now());
 function save() {
   localStorage.setItem(key, JSON.stringify(data));
 }
@@ -92,15 +111,22 @@ async function api(path, actor, body, headers = {}, signal) {
   }
   return out;
 }
+let checkedAt = 0;
 async function health() {
-  let el = $("#health");
+  const el = $("#health");
+  if (el.disabled) return;
+  el.disabled = true;
   try {
     if (!(await api("health")).ok) throw Error();
     el.className = "health online";
     el.textContent = "System online";
   } catch {
     el.className = "health offline";
-    el.textContent = "API offline";
+    el.textContent = "Retry check";
+  } finally {
+    checkedAt = Date.now();
+    el.title = "Checked at " + clock(checkedAt) + " · Check again";
+    el.disabled = false;
   }
 }
 function on(sel, fn) {
@@ -128,8 +154,77 @@ function render(html) {
   view.innerHTML = html;
   draw();
 }
+// The guide describes the handoffs. Only the order screen provisions a fleet.
+function guide() {
+  const stages = [
+    [
+      "butter",
+      "Customer",
+      "Choose the two stops",
+      "Pin a restaurant and a drop-off, enter a total and place your order. Confirm the test payment to send it to the kitchen. No money changes hands.",
+    ],
+    [
+      "peach",
+      "Restaurant",
+      "Get the order ready",
+      "Open Restaurant to accept the paid order. Mark the food ready and the dispatch worker starts looking for the nearest rider with space.",
+    ],
+    [
+      "mint",
+      "Rider",
+      "Take the offer",
+      "Open Rider and share GPS or send a map pin near the restaurant. Accept the offer within 30 seconds, then confirm pickup. You can also pair a second phone.",
+    ],
+    [
+      "blue",
+      "Dispatch",
+      "Follow the handoff",
+      "Open Live map to see the rider, ETA and dispatch decision. Ask Support about a delay. Back in Rider, confirm delivery to close the order.",
+    ],
+  ];
+  dialog.innerHTML = `<div class="tour">
+    <button id="close" aria-label="Close guide">${icon("x")}</button>
+    <div class="tour-art"></div>
+    <div class="tour-body">
+      <div class="tour-stops">${stages.map(([, role], i) => `<button aria-label="Step ${i + 1}, ${role}"></button>`).join("")}</div>
+      <div aria-live="polite"><div class="kicker"></div><h2 id="dialogTitle"></h2><p></p></div>
+      <div class="row"><button class="btn" id="back">Back</button><button class="btn primary" id="forward">Next</button>${newLink}</div>
+    </div></div>`;
+  let index = 0;
+  function show(i) {
+    index = i;
+    const [tone, role, title, text] = stages[i];
+    $(".tour-art").className = "tour-art " + tone;
+    $(".tour-art").innerHTML = '<span class="art"></span>';
+    $(".tour-body .kicker").textContent =
+      `${i + 1} / ${stages.length} · ${role}`;
+    $("#dialogTitle").textContent = title;
+    $(".tour-body p").textContent = text;
+    $("#back").disabled = !i;
+    const last = i === stages.length - 1;
+    $("#forward").hidden = last;
+    $(".tour .row a").hidden = !last;
+    $$(".tour-stops button").forEach((b, at) => {
+      b.setAttribute("aria-current", at === i ? "step" : "false");
+      b.onclick = () => show(at);
+    });
+  }
+  $("#back").onclick = () => show(index - 1);
+  $("#forward").onclick = () => {
+    show(index + 1);
+    if ($("#forward").hidden) $(".tour .row a").focus();
+  };
+  $("#close").onclick = () => dialog.close();
+  show(0);
+  draw();
+  dialog.showModal();
+}
 function heading(title, description, action = "") {
-  return `<section class="stackhead"><div><h2>${title}</h2><p>${description}</p></div>${action}</section>`;
+  const art =
+    { restaurant: "peach", rider: "mint", map: "blue", support: "blue" }[
+      page
+    ] || "butter";
+  return `<section class="stackhead"><div class="row"><span class="art ${art}"></span><div><h2>${title}</h2><p>${description}</p></div></div>${action}</section>`;
 }
 function showMap(p, zoom = 15) {
   map = L.map("map", {
@@ -152,6 +247,16 @@ function pins(pickup, drop, rider, fit = false) {
   markers.forEach((m) => m.remove());
   markers = [];
   let points = [];
+  if (pickup && drop && Math.abs(pickup.lng - drop.lng) < 180) {
+    markers.push(
+      L.polyline([point(pickup), point(drop)], {
+        color: "#a0331f",
+        dashArray: "5 9",
+        weight: 3,
+        interactive: false,
+      }).addTo(map),
+    );
+  }
   for (const [p, css, symbol, title] of [
     [pickup, "shop", "store", "Restaurant"],
     [drop, "door", "map-pin", "Drop-off"],
@@ -165,9 +270,12 @@ function pins(pickup, drop, rider, fit = false) {
     if (!p) continue;
     const marker = L.marker(point(p), {
       icon: L.divIcon({
-        className: "pin " + css,
+        className:
+          "pin " +
+          css +
+          (css === "driver" && rider.online === false ? " stale" : ""),
         iconSize: [38, 38],
-        iconAnchor: [19, 37],
+        iconAnchor: [19, 19],
         html: icon(symbol),
       }),
       title,
@@ -216,7 +324,8 @@ function createForm() {
     ) +
       `
  <div class="workspace"><div class="panel flow">
- <div><h3>Where to?</h3><p class="sm">Choose a stop, then tap the map to place its pin.</p></div>
+ <div><h3>Where to?</h3><p class="sm">Choose a stop, then tap the map to place its pin.</p>
+ ${existing ? "" : '<button id="example" class="textlink">Try two sample stops in Bengaluru →</button>'}</div>
  <div class="stops">
  <button id="pickup" class="stop">${icon("store")}<span>Restaurant<small></small></span></button>
  <button id="drop" class="stop">${icon("map-pin")}<span>Drop-off<small></small></span></button></div>
@@ -239,7 +348,7 @@ function createForm() {
           map.setView(point(p), 11);
       })
       .catch(() => {});
-  function update() {
+  function update(fit = false) {
     $("#pickup small").textContent = addr(pick);
     $("#drop small").textContent = addr(drop);
     for (let id of ["pickup", "drop"])
@@ -247,16 +356,26 @@ function createForm() {
     $("#mapnote").textContent =
       mode === "pickup"
         ? "Tap to set the restaurant"
-        : "Tap to set the drop-off";
-    pins(pick, drop);
+        : !drop
+          ? "Tap to set the drop-off"
+          : "Straight-line distance · " + distanceText(pick, drop);
+    pins(pick, drop, null, fit);
   }
+  // Explicit test inputs only. Both pins remain editable before checkout.
+  on("#example", () => {
+    pick = { lat: 12.971, lng: 77.594 };
+    drop = { lat: 12.9765, lng: 77.601 };
+    mode = "drop";
+    update(true);
+  });
   function set(p, center = false) {
     if (!map || page !== "new") return;
+    const zoomToPickup = mode === "pickup" && map.getZoom() < 12;
     if (mode === "pickup") {
       pick = p;
       mode = "drop";
     } else drop = p;
-    if (center) map.setView(point(p), 16);
+    if (center || zoomToPickup) map.setView(point(p), 16);
     update();
   }
   map.on("click", (e) => set({ lat: e.latlng.lat, lng: e.latlng.wrap().lng }));
@@ -335,10 +454,21 @@ function empty() {
     map: "Live map",
     support: "Order support",
   };
-  render(
-    heading(titles[page], "Your delivery workspace") +
-      `<section class="empty panel"><span class="art ${page === "rider" ? "mint" : page === "restaurant" ? "peach" : page === "map" ? "blue" : "butter"}"></span><h3>No deliveries yet</h3><p>Create an order to connect a customer, restaurant and rider. You can switch roles on the same delivery.</p>${newLink}</section>`,
-  );
+  const help = {
+    customer:
+      "Choose two stops, confirm a test payment and follow your rider to the door.",
+    orders:
+      "Place your first order here. You can switch between the customer, restaurant and rider on one device.",
+    restaurant:
+      "Create a delivery and confirm the test payment. Then come back here to accept the order and mark the food ready.",
+    rider:
+      "Create an order first, or open a private rider link on this phone. You can send a map pin if GPS is unavailable.",
+    map: "Once the kitchen marks an order ready, follow the rider search, location and ETA here.",
+    support:
+      "Start a delivery, then ask where your order is or why it’s late. Answers use that order’s activity.",
+  };
+  render(`<section class="empty panel"><span class="art ${page === "rider" ? "mint" : page === "restaurant" ? "peach" : page === "map" || page === "support" ? "blue" : "butter"}"></span>
+    <div class="kicker">${titles[page]}</div><h2>No deliveries yet</h2><p>${help[page]}</p>${newLink}</section>`);
 }
 function selectOrder(id, role) {
   if (data.selected !== id) stopGPS();
@@ -403,6 +533,7 @@ async function shareGPS() {
   const session = new AbortController();
   sharing = session;
   async function poll() {
+    if (document.hidden) await foreground(session.signal);
     if (sharing !== session) return;
     const started = performance.now();
     let retryMs = 0;
@@ -474,7 +605,7 @@ function pair() {
     encodeURIComponent(
       btoa(JSON.stringify({ rider, id, exp, pickup, delivery })),
     );
-  dialog.innerHTML = `<h3>Pair a rider phone</h3><p>Scan this private link on the rider’s device. It grants rider access to this fleet until ${clock(exp)}. Share it only with your rider.</p><canvas></canvas><div class="row">${button("copy", "Copy link", "copy", true)}${button("close", "Close")}</div>`;
+  dialog.innerHTML = `<h3 id="dialogTitle">Pair a rider phone</h3><p>Scan this private link on the rider’s device. It grants rider access to this fleet until ${clock(exp)}. Share it only with your rider.</p><canvas></canvas><div class="row">${button("copy", "Copy link", "copy", true)}${button("close", "Close")}</div>`;
   qr($("dialog canvas"), link, { width: 280, margin: 2 });
   dialog.showModal();
   on("#copy", async () => {
@@ -496,18 +627,19 @@ function workspace() {
   const title = choices[page];
   render(
     heading(title, `Order ${short(s.id)}`, s.customer ? newLink : "") +
-      `<div class="switcher">${roles.map(([id, name]) => `<a href="#${id}" ${page === id ? 'class="current"' : ""}>${name}</a>`).join("")}</div>
+      `<div class="switcher">${roles.map(([id, name]) => `<a href="#${id}" ${page === id ? 'class="current" aria-current="page"' : ""}>${name}</a>`).join("")}</div>
  <div class="workspace">
  <div class="flow">
  <div class="panel flow">
+ <div id="journey"></div>
  <div id="state"><p>Connecting to order…</p></div>
  ${
    page === "rider"
-     ? `<div class="flow" id="sharing">${button("gps", "Share live GPS", "locate-fixed", true)}
+     ? `<div class="flow" id="sharing"><div id="offers"></div>${button("gps", "Share live GPS", "locate-fixed", true)}
  <p class="sm" id="gpsnote"></p>
  ${button("pin", "Send one map position", "map-pin")}
  ${s.customer ? button("pair", "Pair a rider phone", "qr-code") : ""}
- <div id="offers"></div></div>`
+ </div>`
      : ""
  }
  <div id="next" class="flow"></div>
@@ -521,7 +653,8 @@ function workspace() {
  </div>
  ${page === "map" || page === "rider" ? '<section class="panel details" id="decision" aria-live="polite" hidden></section>' : ""}
  <section class="panel details" id="history"><h3>Order activity</h3><p>Waiting for events…</p></section></div>
- <div class="mapbox"><div id="map"></div><span id="mapnote" role="status">Restaurant & drop-off</span></div></div>`,
+ <div class="mapbox"><div id="map"></div><span id="mapnote" role="status">Restaurant & drop-off</span>
+ <span class="distance" title="Straight-line distance between the two stops">${icon("route")}${distanceText(s.pickup, s.delivery)} direct</span></div></div>`,
   );
   showMap(s.pickup);
   pins(s.pickup, s.delivery, latest, true);
@@ -555,8 +688,39 @@ function workspace() {
       }
     });
     const id = rev;
-    let timer;
+    let timer, deadlineTimer;
+    const signal = controller.signal;
+    function showOffer(box, offer) {
+      if (box.dataset.offer === offer.offer_id) return;
+      clearInterval(deadlineTimer);
+      box.dataset.offer = offer.offer_id;
+      box.innerHTML = `<div class="offer flow"><strong>Offer · ${offer.distance_m} m from pickup</strong><div class="row spread"><span>Accept before ${clock(offer.expires_at)}</span><strong id="remaining"></strong></div>${button("take", "Accept offer", "check", true)}</div>`;
+      const remaining = box.querySelector("#remaining");
+      const tick = () => {
+        const seconds = Math.ceil(
+          (Date.parse(offer.expires_at) - Date.now()) / 1000,
+        );
+        // The server owns the deadline, even when the device clock is wrong.
+        remaining.textContent = seconds > 0 ? seconds + "s" : "Checking…";
+      };
+      tick();
+      deadlineTimer = setInterval(tick, 1000);
+      on("#take", async () => {
+        const order = await api(
+          `riders/${s.rider.id}/offers/${offer.offer_id}/accept`,
+          s.rider,
+          {},
+        );
+        if (id === rev) {
+          clearInterval(deadlineTimer);
+          box.replaceChildren();
+          display(order);
+        }
+      });
+    }
     async function refresh() {
+      if (document.hidden) await foreground(signal);
+      if (signal.aborted || closed(currentOrder)) return;
       try {
         const { offers } = await api(
           "riders/" + s.rider.id + "/offers?details=true",
@@ -565,20 +729,13 @@ function workspace() {
         if (rev !== id) return;
         const offer = offers.find((o) => o.order_id === s.id);
         let box = $("#offers");
-        if (offer) {
-          box.innerHTML = `<div class="offer flow"><strong>Offer · ${offer.distance_m} m from pickup</strong><p>Accept before ${clock(offer.expires_at)}</p>${button("take", "Accept offer", "check", true)}</div>`;
-          on("#take", async () => {
-            let order = await api(
-              `riders/${s.rider.id}/offers/${offer.offer_id}/accept`,
-              s.rider,
-              {},
-            );
-            if (id === rev) {
-              box.innerHTML = "";
-              display(order);
-            }
-          });
-        } else box.innerHTML = "";
+        if (offer && !currentOrder?.rider_id && !closed(currentOrder))
+          showOffer(box, offer);
+        else {
+          clearInterval(deadlineTimer);
+          delete box.dataset.offer;
+          box.replaceChildren();
+        }
         if (!s.customer) {
           if (!offer) {
             try {
@@ -604,7 +761,10 @@ function workspace() {
         timer = setTimeout(refresh, 2000);
     }
     refresh();
-    clean.push(() => clearTimeout(timer));
+    clean.push(() => {
+      clearTimeout(timer);
+      clearInterval(deadlineTimer);
+    });
   }
   if (page === "support") {
     $$("#ask .tag").forEach(
@@ -731,6 +891,28 @@ async function showDecision(o, s) {
   }
 }
 let currentOrder;
+function showJourney(order) {
+  const box = $("#journey");
+  if (box.dataset.status === order.status) return;
+  box.dataset.status = order.status;
+  const stages = [
+    ["PLACED", "Placed"],
+    ["ACCEPTED", "Cooking"],
+    ["READY", "Ready"],
+    ["PICKED_UP", "Picked up"],
+    ["DELIVERED", "Delivered"],
+  ];
+  const current = stages.findIndex(([key]) => order.status === key);
+  // A cancellation must never look like a completed delivery.
+  box.hidden = current < 0;
+  if (box.hidden) return;
+  box.innerHTML = `<ol aria-label="Order progress">${stages
+    .map(
+      ([, name], i) =>
+        `<li class="${i <= current ? "reached" : ""}" ${i === current ? 'aria-current="step"' : ""}><span></span>${name}</li>`,
+    )
+    .join("")}</ol>`;
+}
 function display(o) {
   if (currentOrder && o.id === currentOrder.id) {
     const previous = currentOrder.timeline.at(-1).id;
@@ -746,6 +928,7 @@ function display(o) {
   }
   const initial = !currentOrder;
   currentOrder = o;
+  showJourney(o);
   const s = active,
     eta = o.eta_seconds,
     rider = o.rider_location;
@@ -881,6 +1064,8 @@ async function subscribe(s, signal) {
     if (extra) extra.textContent = "";
   }
   while (!signal.aborted) {
+    if (document.hidden) await foreground(signal);
+    if (signal.aborted) return;
     if (!navigator.onLine) {
       paused("Offline · Showing last update");
       await new Promise((resolve) => {
@@ -896,6 +1081,10 @@ async function subscribe(s, signal) {
     }
     const connection = new AbortController();
     const disconnect = () => connection.abort();
+    const hide = () => {
+      if (document.hidden) disconnect();
+    };
+    document.addEventListener("visibilitychange", hide);
     signal.addEventListener("abort", disconnect);
     window.addEventListener("offline", disconnect);
     // Heartbeats arrive every 12 seconds, including when nothing moves.
@@ -947,6 +1136,7 @@ async function subscribe(s, signal) {
       paused("Reconnecting to live tracking…");
     } finally {
       clearTimeout(watchdog);
+      document.removeEventListener("visibilitychange", hide);
       signal.removeEventListener("abort", disconnect);
       window.removeEventListener("offline", disconnect);
       disconnect();
@@ -967,6 +1157,11 @@ async function route() {
   markers = [];
   currentOrder = null;
   dialog.close();
+  const valid = data.sessions.filter((s) => s.exp > Date.now());
+  if (valid.length !== data.sessions.length) {
+    data.sessions = valid;
+    save();
+  }
   active =
     data.sessions.find((s) => s.id === data.selected) || data.sessions[0];
   page = location.hash.slice(1) || "home";
@@ -990,14 +1185,33 @@ async function route() {
     ),
   );
   window.scrollTo(0, 0);
-  if (page === "home") render($("#home").innerHTML);
-  else if (page === "new") createForm();
+  view.classList.toggle("overview", page === "home");
+  if (page === "home") {
+    render($("#home").innerHTML);
+    $("#guide").onclick = guide;
+  } else if (page === "new") createForm();
   else if (!active) empty();
   else if (page === "orders") await list();
-  else workspace();
+  else {
+    workspace();
+    const expiry = setTimeout(
+      () => {
+        stopGPS();
+        toast("Your test session ended. Start a new delivery to continue.");
+        location.hash = "orders";
+      },
+      Math.min(2147483647, Math.max(0, active.exp - Date.now())),
+    );
+    clean.push(() => clearTimeout(expiry));
+  }
 }
 window.addEventListener("hashchange", route);
 window.addEventListener("pagehide", stopGPS);
+// Polling every two minutes would prevent the database from sleeping.
+$("#health").onclick = health;
+window.addEventListener("online", health);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && Date.now() - checkedAt > 300000) health();
+});
 health();
-setInterval(health, 120000);
 route();
