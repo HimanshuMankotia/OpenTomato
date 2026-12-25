@@ -4,7 +4,7 @@
 
 **What does the model decide?**
 
-I use a local multinomial Naive Bayes classifier to choose one of five read-only tools. I add smoothed log probabilities for the recognized words and select the highest-scoring tool. With a fixed vocabulary and five tools, scoring scales linearly with question length. If no words match, the first tool wins and reports status.
+I use a local multinomial Naive Bayes classifier to choose one of five read-only tools. I normalize Unicode and score recognized English, Hindi and Hinglish words with smoothed log probabilities. With a fixed vocabulary and five tools, scoring scales linearly with question length. If the multilingual vocabulary has no match, the original English classifier handles the question. An unknown question defaults to order status.
 
 **Could the answer contain an invented delivery?**
 
@@ -12,4 +12,4 @@ I check ownership before routing. The server supplies the order ID, takes a fres
 
 **How did you test generalization?**
 
-I checked five additional English questions per intent. The local model selected the intended tool for 21 of 25. A constant status choice scores 5 of 25. Both required questions pass separately. “What is holding up my dinner?” went to history, so delay evidence can be less prominent. A new evaluation set should include multilingual phrasing and ambiguous questions before changing the model.
+I used the same [100 labelled questions](../../tests/data/support_100.json) to compare the original classifier and the multilingual classifier. The original selected 50 expected tools. The multilingual classifier selected 81, with 31 of 40 in English, 26 of 30 in Hindi and 24 of 30 in Hinglish. Both required questions passed. Some future arrival questions still go to the timeline tool. The [API check](../../scripts/check_support.py) also verifies that responses contain facts from the authorized order.

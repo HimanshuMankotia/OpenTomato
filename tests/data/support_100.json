@@ -1,0 +1,142 @@
+{
+  "get_order_status": {
+    "en": [
+      "Where is my order?",
+      "Is the kitchen still cooking my lunch?",
+      "Do you have confirmation of my payment?",
+      "Has my dinner been collected from the restaurant?",
+      "What stage is my delivery at right now?",
+      "Has anyone taken my delivery yet?",
+      "Are they packing my food or is it already on the road?",
+      "Can I get an update on the current situation?"
+    ],
+    "hi": [
+      "मेरा ऑर्डर कहाँ है?",
+      "क्या ढाबे ने खाना बनाना शुरू कर दिया है?",
+      "मेरे पैसे मिल गए क्या?",
+      "क्या किसी को डिलीवरी सौंप दी गई है?",
+      "खाना अभी भी दुकान पर है या निकल गया?",
+      "इस वक्त मेरे खाने की क्या स्थिति है?"
+    ],
+    "hinglish": [
+      "Mera order kaha hai?",
+      "Restaurant ne request maan li kya?",
+      "Bhai payment confirm hua ki nahi?",
+      "Khana ready ho gaya kya?",
+      "Abhi parcel utha liya kisi ne?",
+      "Current scene kya hai mere lunch ka?"
+    ]
+  },
+  "get_rider_location": {
+    "en": [
+      "Where is the rider now?",
+      "Can you pinpoint my delivery partner?",
+      "How close is the person bringing dinner?",
+      "Show me where the courier was last seen.",
+      "Can I check the driver's latest map pin?",
+      "Is the person with my food nearby?",
+      "Do you have a recent position for the cyclist?",
+      "Has the courier reached my neighbourhood?"
+    ],
+    "hi": [
+      "राइडर अभी किधर है?",
+      "जो खाना ला रहे हैं वे कहाँ तक पहुँचे?",
+      "डिलीवरी वाले की आखिरी लोकेशन दिखाइए।",
+      "क्या चालक मेरे पास आ गया है?",
+      "नक्शे में उस व्यक्ति को दिखाओ जो खाना ला रहा है।",
+      "कूरियर की सबसे नई जगह क्या है?"
+    ],
+    "hinglish": [
+      "Delivery wale bhaiya abhi kidhar hain?",
+      "Rider ka last GPS point dikha do.",
+      "Kya driver mere aas paas hai?",
+      "Partner ab kahan tak pahuncha?",
+      "Jo banda khana la raha hai usko map pe dikhao.",
+      "Courier ki abhi wali location kya hai?"
+    ]
+  },
+  "get_current_eta": {
+    "en": [
+      "When will my order arrive?",
+      "How much longer before dinner gets here?",
+      "By what time can I expect the parcel?",
+      "What’s the latest arrival estimate?",
+      "Any idea how many minutes I have left to wait?",
+      "When should I head downstairs to meet the driver?",
+      "Is lunch likely to be here soon?",
+      "Can I get an ETA for my meal?"
+    ],
+    "hi": [
+      "खाना कितने बजे मिलेगा?",
+      "मेरी डिलीवरी कब तक आ जाएगी?",
+      "अभी कितनी देर और लगेगी?",
+      "ऑर्डर पहुँचने में कितने मिनट बाकी हैं?",
+      "मुझे बाहर लेने कब जाना चाहिए?",
+      "आने का अनुमानित समय बताइए।"
+    ],
+    "hinglish": [
+      "Aur kitna time lagega bhai?",
+      "Meri delivery kab aaegi?",
+      "Order pahuchne mein kitne minutes hain?",
+      "Lunch ka ETA bata sakte ho?",
+      "Gate pe lene kab jaun?",
+      "Khaana kitni der mein mil jayega?"
+    ]
+  },
+  "classify_delivery_delay": {
+    "en": [
+      "Why is it late?",
+      "What is keeping my food from getting here?",
+      "Is the restaurant causing this delay?",
+      "My meal is overdue. Can you tell me why?",
+      "What's taking the courier so long?",
+      "Can you see what has gone wrong with the delivery?",
+      "Why hasn't anyone collected my order yet?",
+      "The map hasn't moved in ages. Is there a hold-up?"
+    ],
+    "hi": [
+      "मेरी डिलीवरी में देरी क्यों हो रही है?",
+      "इतना इंतजार किस वजह से करना पड़ रहा है?",
+      "क्या रसोई की वजह से देर हुई?",
+      "मेरा खाना अभी तक क्यों नहीं आया?",
+      "राइडर इतनी देर से एक ही जगह क्यों रुका है?",
+      "ऑर्डर अटकने की कोई वजह दिख रही है?"
+    ],
+    "hinglish": [
+      "Bhai mera order abhi tak kyun nahi aaya?",
+      "Itni deri kis baat ki hai?",
+      "Rider ek hi jagah kyun ruka hua hai?",
+      "Kya restaurant ki taraf se delay hua hai?",
+      "Food late hone ka reason batao.",
+      "Ab tak kisi ne pickup kyu nahi kiya?"
+    ]
+  },
+  "get_order_timeline": {
+    "en": [
+      "Show my order history.",
+      "List every change since I placed this order.",
+      "When did the kitchen confirm the meal?",
+      "What happened between payment and pickup?",
+      "Can I see all the steps so far in order?",
+      "At what time did the rider accept the offer?",
+      "Give me a timeline of this delivery.",
+      "What were the previous updates?"
+    ],
+    "hi": [
+      "ऑर्डर का पूरा इतिहास दिखाइए।",
+      "अब तक क्या क्या हुआ है?",
+      "दुकान ने खाना किस समय स्वीकार किया था?",
+      "भुगतान के बाद से हुए बदलाव क्रम में बताइए।",
+      "राइडर ने खाना कब उठाया था?",
+      "हर चरण का समय बता सकते हैं?"
+    ],
+    "hinglish": [
+      "Shuru se ab tak kya kya hua?",
+      "Order ki poori history dikha do.",
+      "Restaurant ne kis time accept kiya tha?",
+      "Pickup kab hua tha bhai?",
+      "Saare events sequence mein batao.",
+      "Payment ke baad ke updates dikhaoge?"
+    ]
+  }
+}

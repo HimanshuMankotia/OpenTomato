@@ -3,6 +3,7 @@
 import logging
 import os
 import re
+import unicodedata
 from collections import Counter
 from math import log
 
@@ -46,10 +47,58 @@ def local_intent(question):
     return max(COUNTS, key=score)
 
 
+MULTILINGUAL = {
+    "get_order_status": "status stage kitchen payment cooking ready progress paid accepted picked collected "
+    "haalaat abhi bana ban gaya hua taiyar mila accept rasoi khana order "
+    "ऑर्डर स्थिति खाना बना तैयार भुगतान स्वीकार रसोई उठा मिला अभी",
+    "get_rider_location": "where located locate nearby rider courier position map gps whereabouts driver "
+    "rider driver partner banda bhaiya kahan kaha kidhar location paas dur door naksha"
+    " राइडर सवार कूरियर कहाँ कहां किधर नज़दीक नक्शे नक्शा जगह लोकेशन पास दूर चालक",
+    "get_current_eta": "arrival eta estimated time minutes arrive soon reach expect until left remaining when will "
+    "kab tak kitna waqt samay bacha lagega pahunchega aayega aega minute "
+    "कब तक कितना समय मिनट बजे आएगा पहुंचेगा पहुँचेगा लगेगा बाकी पहुँचने",
+    "classify_delivery_delay": "late delay delayed reason taking long behind wrong holding stuck overdue why "
+    "kyun kyu kyon wajah deri der atka dikkat ruka abhi nahi late "
+    "क्यों देर देरी रुका अटका वजह कारण दिक्कत विलंब इंतजार समस्या",
+    "get_order_timeline": "timeline history events steps happened previous past changes sequence earlier timestamps "
+    "pehle history timeline updates kram pichle kab kya hua tha "
+    "इतिहास पहले घटनाएं घटनाएँ क्रम चरण बदलाव पिछली कब हुआ था समयरेखा",
+}
+
+
+def _tokens(text):
+    return re.findall(r"[a-z]+|[\u0900-\u0963]+", unicodedata.normalize("NFC", text).casefold())
+
+
+_terms = {name: Counter(_tokens(phrase)) for name, phrase in MULTILINGUAL.items()}
+_vocab = set().union(*_terms.values())
+
+
+def multilingual_intent(question):
+    words = [word for word in _tokens(question) if word in _vocab]
+    # "My order" identifies the subject across all five intents. Let more
+    # specific evidence take precedence over generic order tracking.
+    generic = {"order", "खाना", "ऑर्डर", "khana"}
+    where = {"where", "kahan", "kaha", "kidhar", "कहाँ", "कहां", "किधर"}
+    if generic.intersection(words):
+        words = [w for w in words if w not in generic and w not in where]
+        if not words:
+            return "get_order_status"
+
+    def score(name):
+        counts = _terms[name]
+        denominator = counts.total() + len(_vocab)
+        return sum(log((counts[word] + 1) / denominator) for word in words)
+
+    if not words:
+        return local_intent(question)
+    return max(_terms, key=score)
+
+
 def route(question):
     model = os.getenv("AI_MODEL", "local")
     if model == "local":
-        return local_intent(question), "local_model"
+        return multilingual_intent(question), "local_model"
     try:
         key = os.getenv("AI_GATEWAY_API_KEY")
         if HOSTED and not key:
@@ -101,7 +150,7 @@ def route(question):
             except (ValueError, AttributeError):
                 code = str(exc.response.status_code)
         logging.getLogger(__name__).warning("Gateway unavailable (%s), using local intent model", code)
-    return local_intent(question), "local_model"
+    return multilingual_intent(question), "local_model"
 
 
 REASONS = {

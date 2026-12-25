@@ -382,6 +382,20 @@ def test_support_authorizes_before_routing_and_ignores_gateway_facts(api, monkey
         assert private not in payload
 
 
+def test_multilingual_support_answers_all_100_questions_locally(api, monkeypatch):
+    from scripts.check_support import check
+    from tomato import support
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("The local router must not call an external model")
+
+    monkeypatch.setenv("AI_MODEL", "local")
+    monkeypatch.setattr(support.httpx, "post", unexpected)
+    result = check(api, near)
+    assert result["correct"] == {"en": 31, "hi": 26, "hinglish": 24}
+    print("Local support benchmark", result)
+
+
 def test_parallel_timeout_late_accept_and_delivery(api):
     u, s, (a, b), _ = setup(api)
     ping(api, a)
