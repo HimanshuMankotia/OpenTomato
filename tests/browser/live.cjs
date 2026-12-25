@@ -1,3 +1,4 @@
+const { authenticate } = require("./admin.cjs");
 // Fresh, unauthenticated Chromium contexts. Only fault injection is local-only.
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
@@ -18,6 +19,7 @@ async function checkSize(page, width) {
 
 async function verify(browser, mode, width) {
   const page = await browser.newPage({ viewport: { width, height: 850 } });
+  await authenticate(page, host.origin);
   const errors = [];
   const requests = [];
   const interrupted = new Set();
@@ -199,6 +201,7 @@ async function faults(browser) {
     if (r.ok() && r.url().endsWith("/actors"))
       ids.push((await r.json()).riders[0].id);
   });
+  await authenticate(page, host.origin);
   await page.goto(host.origin + "/live.html");
   await page.click("#area");
   await page.fill("#lat", "91");

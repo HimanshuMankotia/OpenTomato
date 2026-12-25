@@ -1,3 +1,4 @@
+const { authenticate } = require("./admin.cjs");
 // Run against a disposable evaluation cohort. The private pairing URL never goes to the OS clipboard.
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
@@ -11,8 +12,13 @@ async function verify(browser, base, lat, lng) {
       permissions: ["geolocation"],
       geolocation: { latitude: lat, longitude: lng, accuracy: 10 },
     });
-    assert.equal((await context.cookies()).length, 0);
+    assert.ok(
+      (await context.cookies()).every(
+        (cookie) => cookie.name === "tomato_account",
+      ),
+    );
     const page = await context.newPage();
+    await authenticate(page, base);
     page.setDefaultTimeout(25000);
     page.on("pageerror", (e) => errors.push(e.name));
     await page.addInitScript(() =>
@@ -66,7 +72,7 @@ async function verify(browser, base, lat, lng) {
   await observer.goto(base + "/#map", { waitUntil: "domcontentloaded" });
   await observer.locator("#history .event").first().waitFor();
   await rider.goto(link, { waitUntil: "domcontentloaded" });
-  assert.ok(rider.url().endsWith("/#rider"));
+  await rider.waitForURL("**/#rider");
   await rider.locator("#gps").click();
   await rider.locator("#take").click();
   await rider.getByText("Confirm pickup").click();

@@ -1,3 +1,4 @@
+const { authenticate } = require("./admin.cjs");
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 
@@ -12,6 +13,7 @@ const assert = require("node:assert/strict");
         viewport: { width, height: 900 },
       });
       const tab = await context.newPage();
+      await authenticate(tab, base);
       const errors = [];
       tab.on("pageerror", (e) => errors.push(e.message));
       await tab.goto(base);

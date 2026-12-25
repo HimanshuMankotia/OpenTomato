@@ -398,4 +398,4 @@ async function init() {
   window.addEventListener("pagehide", () => active?.stop());
   if (auto) launch();
 }
-init();
+if (await window.account.ready) init();

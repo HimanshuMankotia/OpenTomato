@@ -1,3 +1,5 @@
+window.account.ready.then((user) => {
+if (!user) return;
 const $ = (s) => document.querySelector(s),
   $$ = (s) => [...document.querySelectorAll(s)];
 const view = $("#view"),
@@ -1224,3 +1226,5 @@ document.addEventListener("visibilitychange", () => {
 });
 health();
 route();
+
+});

@@ -165,6 +165,12 @@ The API reports time to response headers in Server-Timing. This includes applica
 [Design sources](docs/DESIGN.md) · [Test evidence](docs/TEST_RESULTS.md)
 
 
+## Browser sign-in
+
+The private account manifest links email addresses to scrypt password hashes, roles, actor IDs and one shared reviewer fleet. Login is rate-limited. The server creates the configured actors and rider slots in one transaction. A two-hour HttpOnly browser cookie uses a separate JWT audience from operational API tokens. The account endpoint issues a 15-minute bearer token for a signed-in customer, restaurant or rider. Logout clears the browser cookie. A bearer token already issued can remain valid until expiry.
+
+The browser redirects from the server-confirmed role. The API still enforces ownership and allowed order transitions. An admin opens the existing demo console. It operates with isolated evaluation identities and does not expose a global admin bearer token in the browser. The comparison API checks for an admin session when browser accounts are configured. The evaluator still provisions non-admin JWTs under its existing flag and rate limit.
+
 ## Live dispatch lab
 
 The [scenario client](public/demo-engine.js) provisions one isolated evaluation fleet per run. It uses a customer credential per order, one restaurant and one or two riders. The [interface](public/live.js) keeps credentials in memory. The homepage sets a one-use session timestamp so an intentional launch can start a delivery. A direct link or reload only previews a scenario. The app never issues an admin token to the browser.

@@ -1,3 +1,4 @@
+const { authenticate } = require("./admin.cjs");
 // Exercise the guide and order progress against a disposable local evaluation server.
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
@@ -29,6 +30,7 @@ async function verify(browser, base, width) {
       ),
     );
   await page.clock.install();
+  await authenticate(page, base);
   await page.goto(base);
   await page.locator("#health.online").waitFor();
   await page.clock.fastForward(600000);

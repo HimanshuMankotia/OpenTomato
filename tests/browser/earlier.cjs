@@ -1,3 +1,4 @@
+const { authenticate } = require("./admin.cjs");
 // Two customers, real evaluation orders, two independent browser contexts.
 // Only the viewer's own customer token enters its browser storage.
 const assert = require("node:assert/strict");
@@ -69,6 +70,7 @@ async function run(browser, base, lat, lng) {
       viewport: { width: 390, height: 844 },
     });
     const page = await context.newPage();
+    await authenticate(page, base);
     page.on("pageerror", (error) => errors.push(error.name));
     await page.addInitScript((session) => {
       localStorage.setItem(

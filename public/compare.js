@@ -1,3 +1,5 @@
+window.account.ready.then((user) => {
+if (!user) return;
 const $ = (id) => document.getElementById(id);
 const metrics = [
   ["orders", "Orders served", ""],
@@ -140,3 +142,5 @@ async function run(e) {
 }
 $("run").addEventListener("submit", run);
 $("run").requestSubmit();
+
+});

@@ -18,9 +18,24 @@ Each answer links to the implementation and explains one decision, its cost and 
 
 Open **Dispatch** for an order to inspect the last search radius, local waiting orders, free slots and elapsed kitchen, assignment and pickup times. For a confirmed pair, the rider can inspect both distance estimates and the percentage saved. Customers see only their own timing and whether a delivery comes first. The [bonus design and release guide](docs/BONUS.md) explains how to reproduce the result and how to deploy or roll back the policy.
 
+## Sign in
+
+Open the [sign-in page](https://opentomato.vercel.app/login.html) and use the private credentials supplied for your role. One screen handles every account. The server assigns the role. The evaluator hooks still accept their documented bearer tokens and signed payment requests.
+
+| Role | Workspace |
+| --- | --- |
+| Customer | Choose a configured kitchen, place a test order, pay, check delivery progress and ask support |
+| Restaurant | Set the pickup point, accept a paid order and mark it ready |
+| Rider | Send a location, accept an offer and confirm pickup and delivery |
+| Admin | Run the original delivery console, the four live scenarios with AI support and the comparison replay |
+
+The admin console drives the real API with isolated evaluation actors. For paired demo devices, sign both devices in as admin before opening the private rider link. Account workspaces use the assigned test fleet and keep ordinary kitchen and rider actions in their own roles.
+
+To run sign-in locally, use `uv run python -m scripts.create_web_accounts PRIVATE_DIRECTORY`. Keep both files outside Git and share only the desired login privately. Set `WEB_ACCOUNTS` to the contents of the generated account manifest. Vercel stores it as a sensitive production environment variable. The browser regression scripts also need `OPENTOMATO_JUDGE_LOGINS` pointed at the private login file. Use a separate account manifest for local testing.
+
 ## Run a live demo
 
-Choose **Run live demo** on the [homepage](https://opentomato.vercel.app) for one automated delivery. Visit the [lab](https://opentomato.vercel.app/live.html) directly to preview a scenario, change the pickup and press **Run demo**. Keep the page open. No account, device GPS or payment card is needed. Expand **Engineering View** to inspect response codes, time to headers, queue decisions, SSE updates and checks against the final order history.
+Sign in as admin and choose **Run live demo** on the homepage for one automated delivery. Visit the [lab](https://opentomato.vercel.app/live.html) directly to preview a scenario, change the pickup and press **Run demo**. Keep the page open. The lab runs on simulated positions and test payments. Expand **Engineering View** to inspect response codes, time to headers, queue decisions, SSE updates and checks against the final order history.
 
 | Scenario | What to verify |
 | --- | --- |
@@ -44,7 +59,7 @@ Choose **How it works** for a four-step guide that creates no orders. For a GPS-
 
 This is an isolated evaluation deployment. Payments are simulated, GPS sharing is opt-in, and rider links carry private, time-limited access. Use test data. The site does not continuously track a phone with a closed browser.
 
-## Test logins
+## Evaluation API access
 
 No shared password is needed. The UI provisions temporary identities at checkout. For API testing, POST the following body to `/api/eval/actors` or use **Try it out** under [Evaluation](https://opentomato.vercel.app/docs). Coordinates below are an illustrative test input only.
 
@@ -206,6 +221,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 25, 2026 | Codex built the four live demos, added per-order margin evidence for assigned riders and admins, and exercised browser failures, concurrency, timeouts and recovery. | [Interview notes](docs/interview/DEMO.md), [browser checks](tests/browser/live.cjs) and [test record](docs/TEST_RESULTS.md) |
 | Dec 25, 2026 | Codex investigated interrupted hosted runs, added bounded transport recovery and checked lost responses after real database commits. | [Recovery rules](ARCHITECTURE.md#lost-demo-responses) and [fault injection](tests/browser/live.cjs) |
 | Dec 25, 2026 | Codex evaluated local and external intent routing on 100 synthetic questions and integrated the multilingual local classifier. | [Support interview notes](docs/interview/SUPPORT.md) and [API check](scripts/check_support.py) |
+| Dec 25, 2026 | Codex added email/password sign-in, assigned role workspaces, private reviewer credentials and access-control regressions. | [Browser access tests](tests/browser/login.cjs) and [API access tests](tests/test_accounts.py) |
 
 `AI_MODEL=local` uses a small multilingual Naive Bayes classifier for English, Hindi and Hinglish questions. Replies use English templates and authenticated order data. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. Unconfirmed delay causes return UNKNOWN. Local mode makes no external AI calls. To reproduce the 100-question support check, run `uv run python -m scripts.check_support --url http://127.0.0.1:8000 --lat 12.971 --lng 77.594` against an evaluation deployment with a running database. This creates isolated test orders.
 

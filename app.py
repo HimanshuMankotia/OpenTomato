@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
-from tomato import dispatch, orders, support, tracking
+from tomato import accounts, dispatch, orders, support, tracking
 from tomato.core import EVAL, HOSTED, Error, auth, client_ip, db, one, require
 from tomato.limits import limit, optional_work
 from tomato.models import (
@@ -41,6 +41,7 @@ Sign the original webhook bytes with HMAC-SHA256 over timestamp + '.' + body. Se
     responses={n: {"model": Failure} for n in [401, 403, 404, 409, 422, 429, 503]},
 )
 log = logging.getLogger("tomato")
+app.include_router(accounts.router)
 
 
 def failure(req, status, code, message):
@@ -373,6 +374,9 @@ def comparison(
     from tomato.comparison import compare
 
     require(EVAL, 404, "DISABLED", "Evaluation is disabled.")
+    if accounts.config().get("users"):
+        actor, _ = accounts.session(req)
+        require(actor["role"] == "admin", 403, "FORBIDDEN", "Use an admin account.")
     with optional_work():
         limit("comparison", client_ip(req))
         return compare(seed, scenario)

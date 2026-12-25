@@ -9,6 +9,7 @@ from .core import HOSTED, Error, standalone
 # (tokens per minute, burst). One restaurant may legally serve the whole simulator.
 BUDGETS = {
     "eval": (60, 60),
+    "login": (8, 8),
     "order": (500, 500),
     "gps": (120, 30),
     "support": (15, 15),

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" class="locked" data-require="member">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Workspace · OpenTomato</title>
+    <link rel="icon" href="/tomato.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/account.css" />
+    <script defer src="/account.js"></script>
+    <script defer src="/workspace.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap account-bar">
+        <a class="brand" href="/"><img src="/tomato.svg" alt="" />OpenTomato</a
+        ><button class="btn" id="signout">Sign out</button>
+      </div>
+    </header>
+    <main class="wrap account-area">
+      <h1 id="title"></h1>
+      <p id="workspace-status" role="status"></p>
+      <div id="actions"></div>
+      <section>
+        <h2>My deliveries</h2>
+        <button id="refresh" class="btn">Refresh</button>
+        <div id="deliveries"></div>
+      </section>
+    </main>
+  </body>
+</html>

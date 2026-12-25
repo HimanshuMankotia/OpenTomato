@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Sign in · OpenTomato</title>
+    <link rel="icon" href="/tomato.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/account.css" />
+    <script defer src="/account.js"></script>
+  </head>
+  <body>
+    <main class="signin">
+      <a class="brand" href="/login.html"
+        ><img src="/tomato.svg" alt="" />OpenTomato</a
+      >
+      <h1>Sign in</h1>
+      <p>Open the workspace assigned to your account.</p>
+      <form class="account-form" id="signin">
+        <label
+          >Email<input
+            name="email"
+            type="email"
+            autocomplete="username"
+            required
+            maxlength="254"
+        /></label>
+        <label
+          >Password<input
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            required
+            maxlength="128"
+        /></label>
+        <button class="btn primary">Sign in</button>
+        <p id="login-notice" role="status"></p>
+      </form>
+      <small>Use the private credentials provided for your role.</small>
+    </main>
+  </body>
+</html>
