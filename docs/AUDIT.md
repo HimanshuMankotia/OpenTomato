@@ -18,6 +18,10 @@ Updated December 25, 2026. The brief assigns 100 base points to eight categories
 | Surge | Shared +30 | [Hosted bonus walkthrough](TEST_RESULTS.md) verified a rider at 4,453 m was excluded until local demand increased | [Local demand and free slots](../tomato/pressure.py) control radius. The forecast is advisory |
 | Rate limits | Shared +30 | [Hosted support check](TEST_RESULTS.md) verified 15 successful responses and HTTP 429 on request 16 | [Shared token buckets](../tomato/limits.py), concurrency caps for support and analytics, Retry-After and per-address provisioning |
 
+### Interactive evidence
+
+[Run the four dispatch scenarios](https://opentomato.vercel.app/live.html) and open Engineering View. The delivery covers M2, M5, test payment and grounded support. Offer expiry and simultaneous READY calls illustrate M4, while the shared route shows the batching policy and its timing margins. The [browser test](../tests/browser/live.cjs) checks these isolated small runs. The official concurrency workload and scoring remain separate.
+
 ## Exact contract
 
 The [schema regression](../tests/test_delivery.py) pins the methods and paths. The actor response contains riders, restaurants and customers with IDs and signed tokens, plus capacity for riders. Offer polling defaults to offer_id and order_id. A signed payment covers the exact raw bytes. Order views include id, status and numeric total. The support registry uses get_order_status, get_rider_location, get_current_eta, get_order_timeline and classify_delivery_delay. The supplied mandatory section names the endpoint and questions without prescribing additional model tool names.

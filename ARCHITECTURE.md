@@ -165,6 +165,38 @@ The API reports time to response headers in Server-Timing. This includes applica
 [Design sources](docs/DESIGN.md) · [Test evidence](docs/TEST_RESULTS.md)
 
 
+## Live dispatch lab
+
+The [scenario client](public/demo-engine.js) provisions one isolated evaluation fleet per run. It uses a customer credential per order, one restaurant and one or two riders. The [interface](public/live.js) keeps credentials in memory. The homepage sets a one-use session timestamp so an intentional launch can start a delivery. A direct link or reload only previews a scenario. The app never issues an admin token to the browser.
+
+```mermaid
+sequenceDiagram
+    participant Lab as Browser
+    participant API as Role APIs
+    participant DB as PostgreSQL
+    participant Q as Queue worker
+    Lab->>API: Create fleet, orders and customer streams
+    Lab->>API: Signed test payment via evaluation provider
+    Lab->>API: Register rider positions and mark paid orders READY
+    API->>DB: Persist orders, events and due jobs
+    API->>Q: Publish work through queue
+    Q->>DB: Reserve capacity or schedule another search
+    Lab->>API: Read offers and exercise acceptance
+    API->>DB: Verify expiry, custody and optional pairing
+    loop Each simulated leg
+        Lab->>API: Rider position
+        API-->>Lab: Customer SSE fix and ETA
+    end
+    Lab->>API: Deliver and re-read every order
+    API-->>Lab: Authoritative timelines
+```
+
+Server-side assignment, eligibility, expiry and cancellation rules are identical to the manual workspace. In the race scenario three READY calls overlap. Only two distinct reservations can exist for the one rider. The client checks the waiting order's assignment event against the first delivery event. It never chooses the winning orders. In the timeout case the browser clock only paces polling. A replacement offer, a rejected original claim and database events establish expiry.
+
+The route plan records its actual minimum margin in the existing decision JSON. For an active pair, the rider or an admin may read a single order's margins and original ETA via its dispatch explanation. The client reads both orders separately. Older plans without a recorded minimum omit the field. No partner identifiers or margins are added to customer responses.
+
+Only simulated GPS inputs are interpolated. Each movement waits for a matching or later server fix over SSE. A broken stream clears the displayed estimate and reconnects with a full snapshot. The browser rejects older timeline events and stale positions. Stop, page exit and the run deadline abort pending requests and readers. An interrupted run can leave committed rows in its isolated fleet. Unclaimed offers expire, inactive GPS ages out and unsuccessful searches eventually park. There is no background browser runner or privileged cleanup bypass.
+
 ## Simulator transport and timing
 
 The [benchmark driver](scripts/simulate.py) times the first scheduled order through the last READY acknowledgement. It separately reports the launch span, remaining time after the last launch and server event spans. It continues to verify payment, order history, counts and slot limits after the timed phase. Its [transport](scripts/transport.py) uses 27 normal connections and nine reserved for slow requests. Neither policy changes the hosted assignment worker or the deadlines on real offers.

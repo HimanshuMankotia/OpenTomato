@@ -171,6 +171,14 @@ def explain(c, u, oid):
         metrics = dict(earlier_stop=view["stop_number"] == 2, extra_seconds=o["extra_seconds"])
         if u.role in ("admin", "rider"):
             metrics.update({k: plan[k] for k in ("separate_m", "combined_m", "saving_pct")})
+            # Only project this order's recorded estimates. Older plans may
+            # predate the stored minimum. Never infer past settings from env.
+            timing = plan.get("timing", {}).get(str(oid))
+            if timing and "required_slack_seconds" in plan:
+                metrics["at_confirmation"] = {
+                    key: timing[key]
+                    for key in ("eta_seconds", "freshness_slack_seconds", "promise_slack_seconds")
+                } | {"required_slack_seconds": plan["required_slack_seconds"]}
     events = {e["event"]: e["at"] for e in view["timeline"]}
 
     def elapsed(start, end):

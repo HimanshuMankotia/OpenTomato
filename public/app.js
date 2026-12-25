@@ -1189,6 +1189,15 @@ async function route() {
   if (page === "home") {
     render($("#home").innerHTML);
     $("#guide").onclick = guide;
+    $("#live-demo").onclick = (event) => {
+      if (event.isTrusted && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        try {
+          sessionStorage.setItem("live-start", String(Date.now()));
+        } catch {
+          // Private storage may be blocked. The demo also has a Run button.
+        }
+      }
+    };
   } else if (page === "new") createForm();
   else if (!active) empty();
   else if (page === "orders") await list();

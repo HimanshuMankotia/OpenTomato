@@ -2,6 +2,19 @@
 
 The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
 
+## December 25, 2026 · Dispatch lab
+
+The [live browser test](../tests/browser/live.cjs) ran on local PostgreSQL 19 with four workers and fresh Chrome contexts. The browser sent real HTTP requests and checked SSE, terminal history, redaction and layout at phone and desktop widths. No device GPS was requested. The following are individual local observations, including simulated movement and browser waits.
+
+| Scenario | Width | Elapsed | Evidence |
+| --- | ---: | ---: | --- |
+| Full delivery | 1366 px | 30 s | First tracking request deliberately dropped. After reconnect, assignment took 1.022 s from READY. Four support tools, four confirmed drop-off fixes and ETA 139 to 60 s before delivery |
+| Offer timeout | 390 px | 38 s | First offer expired after 30.03 s. Original acceptance returned 409 OFFER_EXPIRED and the second rider accepted from 590 m |
+| Capacity race | 320 px | 18 s | Three overlapping READY requests, two independent assignments, one SEARCHING. The waiting order was assigned 0.94 s after release. Three delivered with one assignment each |
+| Smart batch | 1024 px | 17 s | Modelled 1,621.70 m separate and 1,062.89 m together, 34.46% saved. Freshness margins 1,490 and 1,327 s, promise margins 2,090 and 1,927 s, required minimum 60 s |
+
+Local fault tests also rejected an out-of-range pickup, displayed the seven-second retry hint on an injected 429, stopped a run without further browser events, checked that a new run received another rider identity and withheld success after a simulated payment 503. Real browser checks also passed for the original guide, cancellation, pairing, lost GPS upload, SSE reconnect, earlier-stop privacy and comparison. PostgreSQL passed 99 tests in 24.36 s including the new rider-only order projection and cross-customer denial. Dependency audits reported no known vulnerabilities.
+
 ## December 25, 2026 · Release checks
 
 Local PostgreSQL 19 passed 98 tests in 37.11 seconds. Four browser exercises covered the [guide and cancellation](../tests/browser/overview.cjs), [paired rider and SSE recovery](../tests/browser/pairing.cjs), [stop privacy](../tests/browser/earlier.cjs) and [seeded comparisons](../tests/browser/comparison.cjs). The guide and sample stops sent zero application writes. An idle ten-minute browser clock advance produced no further health requests. The first browser test counted unrelated traffic outside the app. Restricting that assertion to the application's origin confirmed only two writes at checkout, provisioning and order creation.

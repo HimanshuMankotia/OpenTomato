@@ -127,6 +127,7 @@ def evaluate(first, second, rider, policy=Policy()):
                         combined_m=round(combined, 2),
                         saving_pct=round(saving, 2),
                         extra_seconds=delay,
+                        required_slack_seconds=policy.slack_seconds,
                         timing=timing,
                     ),
                 )

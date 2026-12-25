@@ -74,6 +74,30 @@ def support(api, item):
     ).json()
 
 
+def test_confirmed_margins_follow_only_the_requested_assigned_order(api):
+    a, b, r = pair(api)
+    assert process(UUID(b[0]["id"]))
+    assert explanation(api, (a[0], r))["route"] is None
+    assert take(api, r, offers(api, r)[0]).is_success
+    with db() as c:
+        plan = one(c, "SELECT decision FROM offers WHERE order_id=%s", b[0]["id"])["decision"]["route"]
+    for current, partner in [(a, b), (b, a)]:
+        route = explanation(api, (current[0], r))["route"]
+        record = plan["timing"][current[0]["id"]]
+        assert route["at_confirmation"] == {
+            "required_slack_seconds": plan["required_slack_seconds"],
+            "eta_seconds": record["eta_seconds"],
+            "freshness_slack_seconds": record["freshness_slack_seconds"],
+            "promise_slack_seconds": record["promise_slack_seconds"],
+        }
+        assert partner[0]["id"] not in str(route)
+        assert "at_confirmation" not in explanation(api, current)["route"]
+        assert (
+            api.get(f"/api/orders/{current[0]['id']}/dispatch", headers=headers(partner[1])).status_code
+            == 404
+        )
+
+
 @pytest.mark.parametrize("after_offer", [True, False])
 @pytest.mark.parametrize("member", [0, 1])
 @pytest.mark.parametrize("reason", ["FRESHNESS_LIMIT", "PROMISE_LIMIT"])

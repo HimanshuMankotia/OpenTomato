@@ -12,7 +12,7 @@ GitHub reports the public repository was created on December 21 at 14:40:57 IST.
 | Tue Dec 22 | Implemented deadline-aware retries and recovery of missing wakeups. [Tests](TEST_RESULTS.md) cover unacknowledged sends, worker termination before commit, duplicate delivery, contention and fleet isolation |
 | Wed Dec 23 | Tested two viewers, dropped GPS uploads, reconnect, reordered fixes and paired rider access. Audited two independent slots and delayed queue messages. Physical phone movement on HTTPS remains unverified |
 | Thu Dec 24 | Replayed the [route and rush benchmarks](BENCHMARKS.md), checked radius boundaries, protected overlapping rider supply and [compared regions](DEPLOYMENT_GEOGRAPHY.md) |
-| Fri Dec 25 | Evaluated support paraphrases, tested privacy, compared forecast errors, added a four-step UI guide and prepared daily public-link checks |
+| Fri Dec 25 | Evaluated support paraphrases, tested privacy, compared forecast errors, added a four-step UI guide, prepared daily public-link checks and exercised [four live scenarios](https://opentomato.vercel.app/live.html) |
 | Sat Dec 26 | Verify all acceptance criteria against the latest deployed commit in a fresh browser. Prepare the submission and walkthrough. Submit only with the participant's explicit authorization |
 | Sun Dec 27 | Contingency for failures before 23:59 IST. Check for confirmation of receipt |
 

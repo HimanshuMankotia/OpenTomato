@@ -4,6 +4,8 @@
 
 OpenTomato dispatches paid food orders to nearby riders. Every active offer reserves a real capacity slot in PostgreSQL. Customers see order changes, rider fixes and an estimated arrival time over Server-Sent Events.
 
+[Open the live dispatch lab](https://opentomato.vercel.app/live.html) · [Watch the manual delivery flow](#try-a-delivery) · [Compare dispatch policies](https://opentomato.vercel.app/compare.html)
+
 [Walkthrough questions](ARCHITECTURE.md#the-three-walkthrough-questions) · [Support and privacy](docs/interview/SUPPORT.md) · [Live UI](docs/interview/DEMO.md) · [Geography and failed runs](docs/DEPLOYMENT_GEOGRAPHY.md)
 
 ## Algorithm interview notes
@@ -15,6 +17,21 @@ Each answer links to the implementation and explains one decision, its cost and 
 ## Inspect the dispatch decision
 
 Open **Dispatch** for an order to inspect the last search radius, local waiting orders, free slots and elapsed kitchen, assignment and pickup times. For a confirmed pair, the rider can inspect both distance estimates and the percentage saved. Customers see only their own timing and whether a delivery comes first. The [bonus design and release guide](docs/BONUS.md) explains how to reproduce the result and how to deploy or roll back the policy.
+
+## Run a live demo
+
+Choose **Run live demo** on the [homepage](https://opentomato.vercel.app) for one automated delivery. Visit the [lab](https://opentomato.vercel.app/live.html) directly to preview a scenario, change the pickup and press **Run demo**. Keep the page open. No account, device GPS or payment card is needed. Expand **Engineering View** to inspect response codes, time to headers, queue decisions, SSE updates and checks against the final order history.
+
+| Scenario | What to verify |
+| --- | --- |
+| Full delivery | Signed test payment, restaurant acceptance, queued dispatch, pickup, grounded support and live ETA updates before delivery |
+| Offer timeout | Leave the first offer unanswered for its real 30-second window. The original claim must return 409 and the second rider must finish the delivery |
+| Capacity race | Three concurrent READY requests, two distinct occupied slots, one waiting order and reassignment of the freed slot after the first delivery |
+| Smart batch | Two accepted orders, a confirmed drop sequence, separate versus shared distance and both orders' remaining time margins at confirmation |
+
+The lab rounds the network area hint to two decimal places or generates a labelled distance grid when unavailable. Test points are stored as evaluation data, so choose a public landmark. The browser generates actor actions and accelerated GPS inputs. The API calculates assignments, status, distances and ETA. Straight-line savings and time budgets are estimates. There is no road navigation or food safety prediction.
+
+**Stop demo** aborts browser work. Already committed orders remain in their isolated fleet. **Run again** starts with fresh identities. Each run is limited to 150 seconds. Desktop and mobile browser checks are in [live.cjs](tests/browser/live.cjs). This small demonstration is separate from the [300-order benchmark](docs/BENCHMARKS.md).
 
 ## Try a delivery
 
@@ -56,7 +73,7 @@ Paste the token under **Authorize** in Swagger or send `Authorization: Bearer <t
 | GET `/api/riders/{id}/offers` | Own live offers with `offer_id` and `order_id`. The UI opts into `?details=true` for deadline, pickup and route metadata |
 | POST `/api/riders/{id}/offers/{offerId}/accept` | Rider JWT. Empty body allowed. Late acceptance returns 409 |
 | GET `/api/orders/{id}` | Includes `id`, `status`, numeric `total`, payment and dispatch state, timeline, position and ETA |
-| GET `/api/orders/{id}/dispatch` | Authenticated search and phase evidence. A customer sees only their own estimated extra seconds and whether there is an earlier stop. Aggregate route distances and savings require the assigned rider or admin role |
+| GET `/api/orders/{id}/dispatch` | Authenticated search and phase evidence. A customer sees only their own estimated extra seconds and whether there is an earlier stop. The assigned rider or admin can see aggregate distances, savings and the requested order’s recorded margins under `route.at_confirmation` when available |
 | GET `/api/orders/{id}/track` | Customer or admin JWT. SSE events `snapshot` and `update` carry a full order view. Reconnect after 50 seconds until terminal. Example command below |
 | POST `/api/support/ask` | Pass `order_id` and `question`. Returns grounded answer, tools used, delay classification, ETA and routing mode |
 | GET `/api/ops/delays` | Admin's oldest 100 open orders with delay reasons |
@@ -123,6 +140,7 @@ npm test -- http://127.0.0.1:8000 12.971 77.594
 node earlier.cjs http://127.0.0.1:8000 12.971 77.594
 node comparison.cjs http://127.0.0.1:8000
 node overview.cjs http://127.0.0.1:8000
+node live.cjs http://127.0.0.1:8000
 ```
 
 ## Feature status
@@ -137,6 +155,7 @@ node overview.cjs http://127.0.0.1:8000
 | G1–G2 | PostgreSQL contention tests, CI, signed walkthrough and paced simulator included |
 | Bonus | [Batching, surge and rate limits](docs/BONUS.md). Two independent slots, per-order time budgets, route savings and delay guards, local pressure, advisory forecast, atomic quotas and retry hints |
 | UI | Customer, restaurant, rider, dispatch and support views. Browser GPS tested with controlled positions. Physical movement and OS permission behavior still need device verification |
+| Dispatch lab | Four automated API demonstrations with simulated inputs, an expandable Engineering View and final checks against SSE and order histories |
 
 ## Compare dispatch policies
 
@@ -184,6 +203,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 24, 2026 | Codex compared TCP counters with application latency, combined order writes, tested races and repeated the temporary hosted-client check. | [Checkout notes](docs/interview/CHECKOUT.md) and [hosted evidence](docs/BENCHMARKS.md#8-tcp-stalls-and-gps-latency) |
 | Dec 24, 2026 | Codex compared Virginia with a separate Singapore stack and profiled locks, SQL execution, publication and commit. | [Regional results and limitations](docs/DEPLOYMENT_GEOGRAPHY.md) |
 | Dec 25, 2026 | Codex redesigned the delivery walkthrough, added a read-only availability check, evaluated support and forecasting, and tested reconnects, private tool inputs and cancellation. | [Test record](docs/TEST_RESULTS.md), [browser checks](tests/browser/overview.cjs) and [offline evaluation](scripts/evaluate_decisions.py) |
+| Dec 25, 2026 | Codex built the four live demos, added per-order margin evidence for assigned riders and admins, and exercised browser failures, concurrency, timeouts and recovery. | [Interview notes](docs/interview/DEMO.md), [browser checks](tests/browser/live.cjs) and [test record](docs/TEST_RESULTS.md) |
 
 `AI_MODEL=local` uses a small English multinomial Naive Bayes model. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. No model can supply order IDs or write statuses. The response is rendered from authenticated data. Unconfirmed delay causes return UNKNOWN. To opt into a gateway model, configure a tool-capable model ID and an authorized gateway account. Only the question and tool definitions leave the app in that mode. Avoid personal details in questions.
 

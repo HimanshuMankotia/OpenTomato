@@ -12,4 +12,12 @@ I pause the displayed ETA on disconnect. Every new stream starts with a complete
 
 **What is simulated?**
 
-The walkthrough is a guide. Its sample pins are editable geographic inputs. I create the test identities only when the user submits the order. The line between stops shows straight-line distance. The moving rider comes from GPS or an explicitly submitted position. The map does not infer a street route.
+In the manual workspace, the guide creates no actors. Its sample pins are editable. Movement comes from GPS or an explicitly submitted position. In the [live lab](../../public/live.js), [demo-engine.js](../../public/demo-engine.js) supplies test orders and simulated pings around a chosen point. A fix moves the assigned rider only after the order stream reports it. Both modes show direct distance.
+
+**How can I tell the demo actually worked?**
+
+I could animate a fixed sequence, but that would still show success after a lost worker message. Instead I wait for real offers, verify signed test payment and compare delivery events against the final API reads. For three simultaneous orders I check that one waits, then compare its assignment event with the release event. For timeout I wait for a second offer, try the old one and require an expiry conflict. The [browser checks](../../tests/browser/live.cjs) also drop a stream, stop and restart a run, reject a payment and exercise a quota response.
+
+**How do you explain the batch without disclosing another customer's trip?**
+
+[routing.py](../../tomato/routing.py) records the timing minimum used at acceptance. [tracking.py](../../tomato/tracking.py) returns a single order's confirmation estimates to its assigned rider or admin. The lab uses that rider role for both reads. It verifies both margins before showing the shared plan. For two drops, checking both sequences takes constant work. The event checks and trace storage grow linearly with the events observed in the bounded run. The larger throughput test is separate.

@@ -359,6 +359,17 @@ em svg {
   transform: translate(2px, 3px);
   box-shadow: none;
 }
+.hero .live-link {
+  background: var(--ink);
+  color: white;
+}
+.hero .live-link:hover { background: #285344; }
+.hero .actions { gap: 10px; }
+.hero #guide { border: 0; background: transparent; padding: 4px; box-shadow: none; }
+.hero #guide svg { display: none; }
+.live-note { display: block; margin: 15px 0 0; color: var(--body); line-height: 1.5; }
+.live-note a, .hero #guide { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 1150px) { .hero #guide { min-height: 30px; } }
 .heroart {
   position: relative;
   isolation: isolate;

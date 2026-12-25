@@ -28,3 +28,5 @@ jobs:
       - run: uv run pytest -q
       - run: node --check public/app.js
       - run: node --check public/compare.js
+      - run: node --check public/demo-engine.js
+      - run: node --check public/live.js

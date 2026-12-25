@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="theme-color" content="#fffaf0" />
+    <title>Dispatch lab · OpenTomato</title>
+    <link rel="icon" href="/tomato.svg" />
+    <link rel="stylesheet" href="/lib/leaflet.css" />
+    <link rel="stylesheet" href="/live.css" />
+    <script defer src="/lib/leaflet.js"></script>
+    <script type="module" src="/live.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap row">
+        <a class="brand" href="/"
+          ><img src="/tomato.svg" width="34" alt="" />OpenTomato</a
+        >
+        <a class="back" href="/">← Delivery workspace</a>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="title row">
+        <div>
+          <h1>Dispatch <em>lab.</em></h1>
+          <p>
+            Real orders in a private test fleet. Simulated payments and GPS.
+          </p>
+        </div>
+        <div class="actions">
+          <button type="button" id="area" disabled>Change pickup</button>
+          <button type="button" id="run" disabled>▶ Run demo</button>
+        </div>
+      </div>
+      <div class="modes" role="group" aria-label="Choose a demo"></div>
+      <div class="stage">
+        <section class="left" aria-label="Delivery map and results">
+          <div class="mapbox">
+            <div
+              id="map"
+              aria-label="Route map with simulated rider positions"
+            ></div>
+            <div id="signal" role="status">Locating area</div>
+            <div id="legend">
+              <span>Kitchen</span><span>Rider</span><span>Drop</span>
+            </div>
+          </div>
+          <div class="stats">
+            <div><span>Elapsed</span><b id="elapsed">0:00</b></div>
+            <div><span id="estimate-label">ETA</span><b id="eta">—</b></div>
+            <div><span>Delivered</span><b id="total">—</b></div>
+            <div><span>Peak load</span><b id="peak">—</b></div>
+          </div>
+        </section>
+        <section class="story" aria-label="Demo progress">
+          <div class="row">
+            <span class="tag" id="phase">Standby</span><span id="clock"></span>
+          </div>
+          <h2 id="headline" aria-live="polite"></h2>
+          <p id="description"></p>
+          <ol id="journey" aria-label="Steps"></ol>
+          <div id="support" hidden></div>
+        </section>
+      </div>
+      <section id="results" aria-label="Observed results" hidden>
+        <h2>Run evidence</h2>
+        <ul id="proof"></ul>
+      </section>
+      <details id="engineering">
+        <summary>
+          <span class="code" aria-hidden="true">&lt;/&gt;</span> Engineering
+          View <span id="count">0 events</span>
+        </summary>
+        <p>
+          Elapsed time · API round trips to response headers · server decisions
+          · tracking stream
+        </p>
+        <div tabindex="0" id="log" aria-label="Sanitized event history"></div>
+      </details>
+      <p class="hint" id="context"></p>
+    </main>
+    <dialog id="editor" aria-labelledby="edit-title">
+      <form id="location">
+        <h2 id="edit-title">Choose a test pickup</h2>
+        <p>
+          Use a public landmark. This point and generated stops are stored as
+          evaluation data.
+        </p>
+        <label
+          >Latitude<input
+            required
+            id="lat"
+            type="number"
+            min="-84"
+            max="84"
+            step="any"
+        /></label>
+        <label
+          >Longitude<input
+            required
+            id="lng"
+            type="number"
+            min="-179.9"
+            max="179.9"
+            step="any"
+        /></label>
+        <div class="row">
+          <button type="button" id="dismiss">Cancel</button
+          ><button class="save">Use this point</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>
