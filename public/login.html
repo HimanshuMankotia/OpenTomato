@@ -18,6 +18,15 @@
       <p>Open the workspace assigned to your account.</p>
       <form class="account-form" id="signin">
         <label
+          >Sign in as
+          <select name="role">
+            <option value="customer">Customer · Order and track food</option>
+            <option value="restaurant">Restaurant · Prepare orders</option>
+            <option value="rider">Rider · Pick up and deliver</option>
+            <option value="admin">Admin · Demos and operations</option>
+          </select>
+        </label>
+        <label
           >Email<input
             name="email"
             type="email"
@@ -36,7 +45,19 @@
         <button class="btn primary">Sign in</button>
         <p id="login-notice" role="status"></p>
       </form>
-      <small>Use the private credentials provided for your role.</small>
+      <section class="guest-login">
+        <h2>Judge demo</h2>
+        <p>Try the admin demo console with isolated test deliveries.</p>
+        <dl>
+          <dt>Email</dt>
+          <dd>judge@opentomato.demo</dd>
+          <dt>Demo password</dt>
+          <dd>OpenTomato-Guest-Demo</dd>
+        </dl>
+        <button class="btn" type="button" id="fill-demo">
+          Use judge demo credentials
+        </button>
+      </section>
     </main>
   </body>
 </html>

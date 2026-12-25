@@ -167,9 +167,11 @@ The API reports time to response headers in Server-Timing. This includes applica
 
 ## Browser sign-in
 
-The private account manifest links email addresses to scrypt password hashes, roles, actor IDs and one shared reviewer fleet. Login is rate-limited. The server creates the configured actors and rider slots in one transaction. A two-hour HttpOnly browser cookie uses a separate JWT audience from operational API tokens. The account endpoint issues a 15-minute bearer token for a signed-in customer, restaurant or rider. Logout clears the browser cookie. A bearer token already issued can remain valid until expiry.
+The private account manifest links email addresses to scrypt password hashes, roles, actor IDs and one shared reviewer fleet. Login is rate-limited and provisions its configured actors and rider slots in one transaction. The public judge account uses a separate demo role. Its access token cannot authorize operating APIs.
 
-The browser redirects from the server-confirmed role. The API still enforces ownership and allowed order transitions. An admin opens the existing demo console. It operates with isolated evaluation identities and does not expose a global admin bearer token in the browser. The comparison API checks for an admin session when browser accounts are configured. The evaluator still provisions non-admin JWTs under its existing flag and rate limit.
+Browser access tokens expire after ten minutes and live in memory. A seven-day refresh cookie is HttpOnly, SameSite Strict, and Secure on Vercel. PostgreSQL stores its digest and session family. Refresh locks the family row, spends the old digest and creates its successor in one transaction. Reuse of a spent digest revokes the family. Browser bearer tokens carry the family ID, so logout and reuse revoke subsequent bearer requests immediately. An already open tracking stream can continue until its connection closes. Browser Web Locks serialize refreshes across same-origin tabs. The grader's existing bearer tokens continue to use their original issuance and validation path.
+
+The browser redirects from the verified role. The public judge and private admin can run isolated scenario fleets. Only private admin can read the live operations delay feed. Customer tracking opens the same authorized SSE endpoint as the evaluator. Rider live location requests a fresh device fix on a five-second loop while the rider tab is visible. Leaving the page stops new pings. The manual one-shot position option remains available.
 
 ## Live dispatch lab
 

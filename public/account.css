@@ -1,6 +1,50 @@
 .locked body {
   visibility: hidden;
 }
+.guest-login {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.guest-login h2 {
+  font-size: 23px;
+}
+.guest-login dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+}
+.guest-login dt {
+  font-weight: 700;
+}
+.guest-login dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.role-map {
+  height: min(48vh, 420px);
+  min-height: 240px;
+  background: #e5efe3;
+  border-radius: 12px;
+}
+.delay-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.delay-table th,
+.delay-table td {
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.table-scroll {
+  overflow: auto;
+}
+@media (max-width: 950px) {
+  .operations-link {
+    font-size: 12px;
+    padding: 8px;
+  }
+}
 .signin {
   width: min(92%, 450px);
   margin: min(12vh, 110px) auto 0;

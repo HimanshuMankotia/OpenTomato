@@ -29,12 +29,12 @@ def test_signin_roles_and_evaluator(monkeypatch):
             response = client.post(
                 "/api/account/login", json={"email": role + "@example.test", "password": password}
             )
-            assert response.json() == {"role": role}
+            assert response.json()["role"] == role
             assert (
                 "HttpOnly" in response.headers["set-cookie"]
                 and "SameSite=strict" in response.headers["set-cookie"]
             )
-            return client.get("/api/account/session").json()
+            return response.json()
 
         assert client.get("/api/account/session").status_code == 401
         assert client.get("/api/eval/comparison").status_code == 401
@@ -58,14 +58,20 @@ def test_signin_roles_and_evaluator(monkeypatch):
                 "/api/account/login",
                 json={"email": "rider@example.test", "password": password, "role": "admin"},
             ).status_code
-            == 422
+            == 401
         )
         shop = enter("restaurant")
-        assert client.post("/api/account/pickup", json=near).is_success
+        assert client.post(
+            "/api/account/pickup", json=near, headers={"Authorization": "Bearer " + shop["token"]}
+        ).is_success
         buyer = enter("customer")
-        assert client.post("/api/account/pickup", json=near).status_code == 403
-        assert client.get("/api/eval/comparison").status_code == 403
-        assert client.get("/api/account/restaurants").json()["restaurants"][0]["id"] == shop["id"]
+        auth = {"Authorization": "Bearer " + buyer["token"]}
+        assert client.post("/api/account/pickup", json=near, headers=auth).status_code == 403
+        assert client.get("/api/eval/comparison", headers=auth).status_code == 403
+        assert (
+            client.get("/api/account/restaurants", headers=auth).json()["restaurants"][0]["id"]
+            == shop["id"]
+        )
         auth = {"Authorization": "Bearer " + buyer["token"]}
         new = client.post(
             "/api/orders",
@@ -85,7 +91,47 @@ def test_signin_roles_and_evaluator(monkeypatch):
         assert client.post(
             "/api/riders/" + rider["id"] + "/location", headers=rider_auth, json=near
         ).is_success
-        assert enter("admin")["token"] is None
-        assert client.get("/api/eval/comparison").is_success
+        admin = enter("admin")
+        admin_auth = {"Authorization": "Bearer " + admin["token"]}
+        assert client.get("/api/eval/comparison", headers=admin_auth).is_success
+        assert client.get("/api/ops/delays", headers=admin_auth).is_success
+        assert client.post("/api/account/logout").is_success
+        assert client.get("/api/ops/delays", headers=admin_auth).status_code == 401
         assert client.post("/api/account/logout").is_success
         assert client.get("/api/account/session").status_code == 401
+
+
+def test_refresh_replay_revokes_family_and_public_demo_has_no_ops_access(monkeypatch):
+    from tomato.core import db
+
+    settings = {
+        "fleet": str(uuid4()),
+        "users": {
+            "private@example.test": {"id": str(uuid4()), "role": "customer", "salt": "00", "hash": "00"},
+        },
+    }
+    monkeypatch.setenv("WEB_ACCOUNTS", json.dumps(settings))
+    with TestClient(app, client=("browser-rotation-test", 50101)) as client:
+        result = client.post(
+            "/api/account/login",
+            json={"email": accounts.PUBLIC_EMAIL, "password": accounts.PUBLIC_CODE, "role": "admin"},
+        ).json()
+        assert result["role"] == "demo"
+        first = client.cookies.get(accounts.COOKIE)
+        rotated = client.post("/api/account/refresh").json()
+        second = client.cookies.get(accounts.COOKIE)
+        assert first != second and rotated["expires_in"] == 600
+        auth = {"Authorization": "Bearer " + rotated["token"]}
+        assert client.get("/api/eval/comparison", headers=auth).is_success
+        assert client.get("/api/ops/delays", headers=auth).status_code == 403
+        client.cookies.set(accounts.COOKIE, first, domain="testserver.local", path="/api/account")
+        assert client.post("/api/account/refresh").status_code == 401
+        assert client.get("/api/account/session", headers=auth).status_code == 401
+        client.cookies.set(accounts.COOKIE, second, domain="testserver.local", path="/api/account")
+        assert client.post("/api/account/refresh").status_code == 401
+        with db() as c:
+            stored = c.execute(
+                "SELECT digest,spent FROM browser_refresh_tokens WHERE digest=%s",
+                (accounts.refresh_digest(first),),
+            ).fetchone()
+            assert stored["spent"] and bytes(stored["digest"]) != first.encode()

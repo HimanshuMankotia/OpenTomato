@@ -369,14 +369,15 @@ def comparison(
     req: Request,
     seed: int = Query(42, ge=0, le=999999),
     scenario: str = Query("rush", pattern="^(rush|steady|opposite)$"),
+    credentials=Depends(accounts.bearer),
 ):
     """Replay three policies on identical synthetic inputs. Wait and delivery are in minutes."""
     from tomato.comparison import compare
 
     require(EVAL, 404, "DISABLED", "Evaluation is disabled.")
     if accounts.config().get("users"):
-        actor, _ = accounts.session(req)
-        require(actor["role"] == "admin", 403, "FORBIDDEN", "Use an admin account.")
+        actor, _ = accounts.session(credentials)
+        require(actor["role"] in ("admin", "demo"), 403, "FORBIDDEN", "Use an admin account.")
     with optional_work():
         limit("comparison", client_ip(req))
         return compare(seed, scenario)

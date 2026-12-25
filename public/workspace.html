@@ -7,7 +7,10 @@
     <link rel="icon" href="/tomato.svg" />
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/account.css" />
+    <link rel="stylesheet" href="/lib/leaflet.css" />
+    <script defer src="/lib/leaflet.js"></script>
     <script defer src="/account.js"></script>
+    <script defer src="/role-live.js"></script>
     <script defer src="/workspace.js"></script>
   </head>
   <body>
@@ -21,6 +24,18 @@
       <h1 id="title"></h1>
       <p id="workspace-status" role="status"></p>
       <div id="actions"></div>
+      <section id="customer-track" hidden>
+        <h2>Live delivery</h2>
+        <p id="tracking-status" role="status"></p>
+        <div
+          id="role-map"
+          class="role-map"
+          aria-label="Map of delivery locations"
+        ></div>
+        <button id="stop-tracking" type="button" class="btn">
+          Close tracking
+        </button>
+      </section>
       <section>
         <h2>My deliveries</h2>
         <button id="refresh" class="btn">Refresh</button>

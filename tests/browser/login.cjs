@@ -20,6 +20,7 @@ async function verify(browser, base, role, width) {
     await page.waitForURL("**/login.html");
     assert.deepEqual(denied, []);
     const { email, password } = judge(role);
+    await page.getByLabel("Sign in as").selectOption(role);
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -32,6 +33,12 @@ async function verify(browser, base, role, width) {
         .getByRole("link", { name: "Compare dispatch policies" })
         .click();
       await page.locator("#rows tr").first().waitFor();
+      await page.goto(base + "/delays.html");
+      await page.getByRole("heading", { name: "Delivery delays" }).waitFor();
+      await page
+        .locator("#delay-summary")
+        .getByText(/open orders/)
+        .waitFor();
     } else {
       await page.waitForURL("**/workspace.html");
       await page
@@ -40,13 +47,26 @@ async function verify(browser, base, role, width) {
       for (const url of ["/", "/live.html", "/compare.html"]) {
         await page.goto(base + url);
         await page.waitForURL("**/workspace.html");
+        await page
+          .getByRole("heading", { name: new RegExp(role + " workspace", "i") })
+          .waitFor();
       }
       assert.equal(await page.locator("#live-demo").count(), 0);
       assert.equal(
-        (await context.request.get(base + "/api/eval/comparison")).status(),
+        (
+          await context.request.get(base + "/api/eval/comparison", {
+            headers: {
+              Authorization: await page.evaluate(() => account.authorization()),
+            },
+          })
+        ).status(),
         403,
       );
-      const session = await context.request.get(base + "/api/account/session");
+      const session = await context.request.get(base + "/api/account/session", {
+        headers: {
+          Authorization: await page.evaluate(() => account.authorization()),
+        },
+      });
       assert.equal((await session.json()).role, role);
     }
     assert.ok(
@@ -62,8 +82,48 @@ async function verify(browser, base, role, width) {
     );
     assert.deepEqual(errors, []);
     console.log(role, "sign-in, workspace restrictions and sign-out passed");
+  } catch (error) {
+    throw Error(
+      role +
+        " at " +
+        new URL(page.url()).pathname +
+        " · " +
+        error.message.split("\n")[0],
+    );
   } finally {
     await context.close();
+  }
+}
+
+async function verifyGuest(browser, base) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
+  try {
+    await page.goto(base);
+    await page.waitForURL("**/login.html");
+    await page
+      .getByRole("button", { name: "Use judge demo credentials" })
+      .click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.locator("#live-demo").waitFor();
+    const headers = {
+      Authorization: await page.evaluate(() => account.authorization()),
+    };
+    assert.equal(
+      (await page.request.get(base + "/api/ops/delays", { headers })).status(),
+      403,
+    );
+    await page.goto(base + "/delays.html");
+    await page.waitForURL((url) => url.pathname === "/");
+    assert.equal(
+      await page.getByRole("link", { name: "Operations", exact: true }).count(),
+      0,
+    );
+    assert.ok(await page.evaluate(() => !localStorage.length));
+    console.log(
+      "Public judge login opens demos and cannot read private operations",
+    );
+  } finally {
+    await page.close();
   }
 }
 
@@ -80,6 +140,7 @@ async function verify(browser, base, role, width) {
       ["rider", 390],
     ])
       await verify(browser, base, role, width);
+    await verifyGuest(browser, base);
   } finally {
     await browser.close();
   }

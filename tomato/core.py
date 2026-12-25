@@ -10,6 +10,7 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
+from starlette.concurrency import run_in_threadpool
 
 load_dotenv()
 _pool = None
@@ -100,16 +101,25 @@ def secret():
     return key
 
 
-def token(uid, role, fleet, ttl=6 * 3600):
+def token(uid, role, fleet, ttl=6 * 3600, *, session_id=None):
     now = int(time.time())
+    payload = dict(
+        sub=str(uid), role=role, fleet=str(fleet), iat=now, exp=now + ttl, iss=ISSUER, aud=AUD
+    )
+    if session_id:
+        payload["sid"] = str(session_id)
     return jwt.encode(
-        dict(sub=str(uid), role=role, fleet=str(fleet), iat=now, exp=now + ttl, iss=ISSUER, aud=AUD),
+        payload,
         secret(),
         algorithm="HS256",
     )
 
 
-async def auth(credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False))):
+class BrowserSession(Exception):
+    pass
+
+
+def identity(credentials, *, browser_only=False, allow_browser=True):
     try:
         a = jwt.decode(
             credentials.credentials if credentials else "",
@@ -119,11 +129,32 @@ async def auth(credentials: HTTPAuthorizationCredentials | None = Depends(HTTPBe
             issuer=ISSUER,
             options={"require": ["sub", "iat", "exp", "role", "fleet"]},
         )
-        u = User(UUID(a["sub"]), a["role"], UUID(a["fleet"]), a["exp"])
-        u.check("admin", "customer", "restaurant", "rider")
-        return u
+        user = User(UUID(a["sub"]), a["role"], UUID(a["fleet"]), a["exp"])
+        sid = UUID(a["sid"]) if "sid" in a else None
+        if browser_only:
+            require(sid, 401, "UNAUTHORIZED", "Sign in to continue.")
+        if sid:
+            if not allow_browser:
+                raise BrowserSession()
+            from .accounts import verify_family
+
+            actor, settings = verify_family(sid, user)
+            if browser_only:
+                return actor, settings
+        user.check("admin", "customer", "restaurant", "rider")
+        return user
     except (jwt.InvalidTokenError, ValueError, KeyError):
         raise Error(401, "UNAUTHORIZED", "Supply a valid, unexpired bearer token.")
+
+
+bearer = HTTPBearer(auto_error=False)
+
+
+async def auth(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+    try:
+        return identity(credentials, allow_browser=False)
+    except BrowserSession:
+        return await run_in_threadpool(identity, credentials)
 
 
 def client_ip(req: Request):

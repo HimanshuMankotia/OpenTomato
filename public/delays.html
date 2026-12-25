@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" class="locked" data-require="operations">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Delivery delays · OpenTomato</title>
+    <link rel="icon" href="/tomato.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/account.css" />
+    <script defer src="/account.js"></script>
+    <script defer src="/delays.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap account-bar">
+        <a class="brand" href="/"><img src="/tomato.svg" alt="" />OpenTomato</a
+        ><a href="/">Back to admin console</a>
+      </div>
+    </header>
+    <main class="wrap account-area">
+      <h1>Delivery delays</h1>
+      <p>Current open orders and delay reasons from the operations API.</p>
+      <section>
+        <button class="btn" id="reload">Refresh</button>
+        <p id="delay-summary" role="status"></p>
+        <div class="table-scroll">
+          <table class="delay-table">
+            <thead>
+              <tr>
+                <th scope="col">Order</th>
+                <th scope="col">Status</th>
+                <th scope="col">Delay reason</th>
+                <th scope="col">Surge</th>
+              </tr>
+            </thead>
+            <tbody id="delay-orders"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

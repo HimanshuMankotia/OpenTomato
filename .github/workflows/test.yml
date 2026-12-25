@@ -32,3 +32,5 @@ jobs:
       - run: node --check public/live.js
       - run: node --check public/account.js
       - run: node --check public/workspace.js
+      - run: node --check public/role-live.js
+      - run: node --check public/delays.js

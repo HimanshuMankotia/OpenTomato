@@ -55,34 +55,24 @@ let toastTimer,
   gpsInfo,
   active,
   rev = 0;
-const key = "opentomato.v1";
-let data = JSON.parse(localStorage.getItem(key) || '{"sessions":[]}');
-if (location.hash.startsWith("#join/")) {
+const data = {sessions: []};
+localStorage.removeItem("opentomato.v1");
+if (location.hash.startsWith("#join/") || location.hash.startsWith("#watch/")) {
+  const watching = location.hash.startsWith("#watch/");
+  const actor = watching ? "customer" : "rider";
   try {
-    let link = JSON.parse(atob(decodeURIComponent(location.hash.substring(6))));
-    if (
-      !/^[\da-f-]{36}$/.test(link.id) ||
-      !/^[\da-f-]{36}$/.test(link.rider.id) ||
-      typeof link.rider.token !== "string"
-    )
-      throw Error();
-    data.sessions = data.sessions.filter((x) => x.id !== link.id);
+    const link = JSON.parse(atob(decodeURIComponent(location.hash.substring(watching ? 7 : 6))));
+    if (!/^[\da-f-]{36}$/.test(link.id) || !/^[\da-f-]{36}$/.test(link[actor]?.id) ||
+        typeof link[actor]?.token !== "string") throw Error();
     data.sessions.unshift({
-      id: link.id,
-      rider: link.rider,
-      exp: Number(link.exp),
-      pickup: link.pickup,
-      delivery: link.delivery,
+      id: link.id, [actor]: link[actor], exp: Number(link.exp),
+      pickup: link.pickup, delivery: link.delivery,
     });
     data.selected = link.id;
-    localStorage.setItem(key, JSON.stringify(data));
   } catch {
-    alert("This rider link is invalid.");
+    alert("This demo link is invalid.");
   }
-  history.replaceState(null, "", "#rider");
-}
-function save() {
-  localStorage.setItem(key, JSON.stringify(data));
+  history.replaceState(null, "", watching ? "#customer" : "#rider");
 }
 function toast(message) {
   const el = $("#toast");
@@ -443,7 +433,6 @@ function createForm() {
     );
     data.sessions.unshift({ ...reuse, id: o.id, pickup: pick, delivery: drop });
     data.selected = o.id;
-    save();
     location.hash = "customer";
   });
 }
@@ -475,7 +464,6 @@ function empty() {
 function selectOrder(id, role) {
   if (data.selected !== id) stopGPS();
   data.selected = id;
-  save();
   if (page === role) route();
   else location.hash = role;
 }
@@ -1162,7 +1150,6 @@ async function route() {
   const valid = data.sessions.filter((s) => s.exp > Date.now());
   if (valid.length !== data.sessions.length) {
     data.sessions = valid;
-    save();
   }
   active =
     data.sessions.find((s) => s.id === data.selected) || data.sessions[0];

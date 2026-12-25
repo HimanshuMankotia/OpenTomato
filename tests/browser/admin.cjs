@@ -14,7 +14,6 @@ function judge(role) {
   return { email, password };
 }
 
-const cookies = new Map();
 async function provision(request, base) {
   const response = await request.post(
     new URL("/api/account/login", base).href,
@@ -29,9 +28,7 @@ async function provision(request, base) {
 
 async function authenticate(page, base) {
   const url = new URL(base).origin;
-  if (!cookies.has(url))
-    cookies.set(url, provision(page.context().request, url));
-  await page.context().addCookies(await cookies.get(url));
+  await provision(page.context().request, url);
 }
 
 module.exports = { authenticate, judge };

@@ -1,22 +1,71 @@
+let access,
+  accessUntil = 0,
+  refreshing;
+const adminMode = (role) => role === "admin" || role === "demo";
+
 const api = async (path, body, options = {}) => {
   const headers = { ...options.headers };
   if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (
+    [
+      "account/session",
+      "account/pickup",
+      "account/restaurants",
+      "eval/comparison",
+      "ops/delays",
+    ].includes(path.split("?")[0])
+  )
+    headers.Authorization = await authorization();
   const response = await fetch("/api/" + path, {
     method: body === undefined ? "GET" : "POST",
     headers,
     body: JSON.stringify(body),
     cache: "no-store",
+    keepalive: path === "account/refresh" || path === "account/logout",
   });
   const result = await response.json();
-  if (!response.ok) throw Error(result.error?.message || "The request failed.");
+  if (!response.ok) {
+    const error = Error(result.error?.message || "The request failed.");
+    error.status = response.status;
+    throw error;
+  }
   return result;
 };
 
-const destination = (role) => (role === "admin" ? "/" : "/workspace.html");
+const destination = (role) => (adminMode(role) ? "/" : "/workspace.html");
+
+function remember(user) {
+  access = user;
+  accessUntil = Date.now() + user.expires_in * 1000;
+  return user;
+}
+
+async function refresh() {
+  if (access && Date.now() < accessUntil - 15000) return access;
+  if (!refreshing) {
+    const rotate = () => api("account/refresh", {}).then(remember);
+    refreshing = (
+      navigator.locks
+        ? navigator.locks.request("opentomato-refresh", rotate)
+        : rotate()
+    ).finally(() => (refreshing = null));
+  }
+  return refreshing;
+}
+
+async function authorization() {
+  return "Bearer " + (await refresh()).token;
+}
 
 async function start() {
   const form = document.getElementById("signin");
   if (form) {
+    document.getElementById("fill-demo").onclick = () => {
+      form.role.value = "admin";
+      form.email.value = "judge@opentomato.demo";
+      form.password.value = "OpenTomato-Guest-Demo";
+      form.email.focus();
+    };
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const button = form.querySelector("button");
@@ -27,14 +76,15 @@ async function start() {
         const result = await api("account/login", {
           email: form.email.value.trim(),
           password: form.password.value,
+          role: form.role.value,
         });
         let target = destination(result.role);
         const pending = sessionStorage.getItem("admin-return");
         sessionStorage.removeItem("admin-return");
         if (
-          result.role === "admin" &&
+          adminMode(result.role) &&
           pending &&
-          /^\/((?:live|compare)\.html)?(?:#join\/[\w%=-]+)?$/.test(pending)
+          /^\/((?:live|compare|delays)\.html)?$/.test(pending)
         )
           target = pending;
         location.replace(target);
@@ -49,19 +99,34 @@ async function start() {
   const role = document.documentElement.dataset.require;
   let user;
   try {
-    user = await api("account/session");
+    user = await refresh();
   } catch {
-    if (role === "admin")
-      sessionStorage.setItem("admin-return", location.pathname + location.hash);
+    if (role !== "member")
+      sessionStorage.setItem("admin-return", location.pathname);
     location.replace("/login.html");
     return;
   }
-  if ((role === "admin") !== (user.role === "admin")) {
+  if (role === "operations" && user.role !== "admin") {
+    location.replace(destination(user.role));
+    return;
+  }
+  if ((role !== "member") !== adminMode(user.role)) {
     location.replace(destination(user.role));
     return;
   }
   document.documentElement.classList.remove("locked");
-  if (role === "admin") {
+  if (role !== "member") {
+    if (
+      user.role === "admin" &&
+      role === "admin" &&
+      location.pathname === "/"
+    ) {
+      const operations = document.createElement("a");
+      operations.className = "btn operations-link";
+      operations.href = "/delays.html";
+      operations.textContent = "Operations";
+      document.querySelector("header .wrap").append(operations);
+    }
     const button = document.createElement("button");
     button.className = "btn";
     button.textContent = "Sign out";
@@ -73,12 +138,14 @@ async function start() {
 
 async function signOut() {
   await api("account/logout", {});
+  access = null;
+  accessUntil = 0;
   localStorage.removeItem("opentomato.v1");
   sessionStorage.removeItem("live-start");
   location.replace("/login.html");
 }
 
-window.account = { api, ready: start(), signOut };
+window.account = { api, authorization, ready: start(), signOut };
 window.addEventListener("pageshow", (event) => {
   if (event.persisted && document.documentElement.dataset.require)
     location.reload();

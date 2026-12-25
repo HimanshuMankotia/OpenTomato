@@ -20,16 +20,16 @@ Open **Dispatch** for an order to inspect the last search radius, local waiting 
 
 ## Sign in
 
-Open the [sign-in page](https://opentomato.vercel.app/login.html) and use the private credentials supplied for your role. One screen handles every account. The server assigns the role. The evaluator hooks still accept their documented bearer tokens and signed payment requests.
+Choose your role on the [sign-in page](https://opentomato.vercel.app/login.html). The option must match the role assigned to the account. Judges can use the public demo credentials shown there to run the demos. Individual role workspaces and the operations dashboard use private credentials. The evaluator hooks still accept their documented bearer tokens and signed payment requests.
 
 | Role | Workspace |
 | --- | --- |
-| Customer | Choose a configured kitchen, place a test order, pay, check delivery progress and ask support |
+| Customer | Choose a configured kitchen, place a test order, pay, follow the live map and ETA, and ask support |
 | Restaurant | Set the pickup point, accept a paid order and mark it ready |
-| Rider | Send a location, accept an offer and confirm pickup and delivery |
-| Admin | Run the original delivery console, the four live scenarios with AI support and the comparison replay |
+| Rider | Share continuous device GPS or send one position, accept an offer and confirm pickup and delivery |
+| Admin | Use the operations delay dashboard and the delivery console with four live scenarios, AI support and comparison replay |
 
-The admin console drives the real API with isolated evaluation actors. For paired demo devices, sign both devices in as admin before opening the private rider link. Account workspaces use the assigned test fleet and keep ordinary kitchen and rider actions in their own roles.
+The public judge console drives the real API with isolated evaluation actors. For paired demo devices, sign both devices in before opening the private rider link. A page reload clears an unfinished demo from browser memory. Account workspaces use the assigned test fleet and keep ordinary kitchen and rider actions in their own roles. Browser access tokens last ten minutes and stay in memory. The rotating refresh cookie expires after seven days. Logging out revokes its family.
 
 To run sign-in locally, use `uv run python -m scripts.create_web_accounts PRIVATE_DIRECTORY`. Keep both files outside Git and share only the desired login privately. Set `WEB_ACCOUNTS` to the contents of the generated account manifest. Vercel stores it as a sensitive production environment variable. The browser regression scripts also need `OPENTOMATO_JUDGE_LOGINS` pointed at the private login file. Use a separate account manifest for local testing.
 
@@ -222,6 +222,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 25, 2026 | Codex investigated interrupted hosted runs, added bounded transport recovery and checked lost responses after real database commits. | [Recovery rules](ARCHITECTURE.md#lost-demo-responses) and [fault injection](tests/browser/live.cjs) |
 | Dec 25, 2026 | Codex evaluated local and external intent routing on 100 synthetic questions and integrated the multilingual local classifier. | [Support interview notes](docs/interview/SUPPORT.md) and [API check](scripts/check_support.py) |
 | Dec 25, 2026 | Codex added email/password sign-in, assigned role workspaces, private reviewer credentials and access-control regressions. | [Browser access tests](tests/browser/login.cjs) and [API access tests](tests/test_accounts.py) |
+| Dec 25, 2026 | Codex added the public judge demo, rotating browser tokens, regular-role live GPS and SSE tracking, and the private admin delay dashboard. | [Session and reuse tests](tests/test_accounts.py) and [role workflow tests](tests/browser/role-flow.cjs) |
 
 `AI_MODEL=local` uses a small multilingual Naive Bayes classifier for English, Hindi and Hinglish questions. Replies use English templates and authenticated order data. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. Unconfirmed delay causes return UNKNOWN. Local mode makes no external AI calls. To reproduce the 100-question support check, run `uv run python -m scripts.check_support --url http://127.0.0.1:8000 --lat 12.971 --lng 77.594` against an evaluation deployment with a running database. This creates isolated test orders.
 

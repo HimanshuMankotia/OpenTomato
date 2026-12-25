@@ -14,7 +14,7 @@ async function verify(browser, base, lat, lng) {
     });
     assert.ok(
       (await context.cookies()).every(
-        (cookie) => cookie.name === "tomato_account",
+        (cookie) => cookie.name === "tomato_refresh",
       ),
     );
     const page = await context.newPage();
@@ -50,7 +50,15 @@ async function verify(browser, base, lat, lng) {
   await customer.locator("#drop.chosen").waitFor();
   await customer.locator("#map").click({ position: { x: 512, y: 165 } });
   await customer.fill("#total", "518.50");
+  const provisioned = customer.waitForResponse(
+    (r) => r.url().endsWith("/api/eval/actors") && r.ok(),
+  );
+  const created = customer.waitForResponse(
+    (r) => r.url().endsWith("/api/orders") && r.status() === 201,
+  );
   await click("#place");
+  const fleet = await (await provisioned).json();
+  const order = await (await created).json();
   await click("#pay");
   await click("#next a");
   await click("#step");
@@ -63,13 +71,21 @@ async function verify(browser, base, lat, lng) {
   assert.ok(link?.startsWith(base + "/#join/"));
   await click("#close");
   await click('nav [href="#map"]');
-  // Copy the customer session directly in memory, never to disk. Only the first
-  // viewer will disconnect, so the second can observe the missed movement.
-  const observer = await cleanPage(
-    820,
-    await customer.context().storageState(),
+  const observer = await cleanPage(820);
+  const session = {
+    id: order.id,
+    customer: fleet.customers[0],
+    pickup: order.pickup,
+    delivery: order.delivery,
+    exp: Date.now() + 21590000,
+  };
+  await observer.goto(
+    base +
+      "/#watch/" +
+      encodeURIComponent(
+        Buffer.from(JSON.stringify(session)).toString("base64"),
+      ),
   );
-  await observer.goto(base + "/#map", { waitUntil: "domcontentloaded" });
   await observer.locator("#history .event").first().waitFor();
   await rider.goto(link, { waitUntil: "domcontentloaded" });
   await rider.waitForURL("**/#rider");

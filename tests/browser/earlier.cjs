@@ -72,13 +72,13 @@ async function run(browser, base, lat, lng) {
     const page = await context.newPage();
     await authenticate(page, base);
     page.on("pageerror", (error) => errors.push(error.name));
-    await page.addInitScript((session) => {
-      localStorage.setItem(
-        "opentomato.v1",
-        JSON.stringify({ sessions: [session], selected: session.id }),
-      );
-    }, order);
-    await page.goto(base + "/#customer", { waitUntil: "domcontentloaded" });
+    await page.goto(
+      base +
+        "/#watch/" +
+        encodeURIComponent(
+          Buffer.from(JSON.stringify(order)).toString("base64"),
+        ),
+    );
     await page.locator("#state .estimate").waitFor();
     return page;
   }

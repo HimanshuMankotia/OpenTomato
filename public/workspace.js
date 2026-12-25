@@ -11,13 +11,19 @@
     rider: "Rider",
   };
   $("title").textContent = names[role] + " workspace";
+  const tracking =
+    role === "customer"
+      ? roleLive.customerTracking(
+          $("customer-track"),
+          $("tracking-status"),
+          $("role-map"),
+        )
+      : null;
+  $("stop-tracking").onclick = () => tracking?.stop();
 
   async function api(path, body, headers = {}) {
-    const fresh = await account.api("account/session");
-    if (fresh.role !== role || fresh.id !== user.id)
-      throw Error("The session changed. Reload to continue.");
     return account.api(path, body, {
-      headers: { Authorization: "Bearer " + fresh.token, ...headers },
+      headers: { Authorization: await account.authorization(), ...headers },
     });
   }
 
@@ -129,14 +135,7 @@
           );
         if (order.status === "PLACED") set("Cancel", "CANCELLED");
         item.append(
-          button("Check ETA", async () => {
-            const view = await api(id);
-            notice.textContent =
-              view.status +
-              (view.eta_seconds == null
-                ? " · ETA unavailable"
-                : " · " + view.eta_seconds + "s estimated");
-          }),
+          button("Track live", () => tracking.open(order.id)),
           button("Ask about this order", async () => {
             const question = window.prompt(
               "Ask about your delivery",
@@ -214,6 +213,15 @@
   }
   locationButton(form);
   $("actions").append(form);
+  if (role === "rider") {
+    const status = document.createElement("p");
+    status.setAttribute("role", "status");
+    const gps = roleLive.riderGPS(api, user.id, status);
+    const toggle = button("Share live GPS", () => {
+      toggle.textContent = gps.toggle() ? "Stop live GPS" : "Share live GPS";
+    });
+    $("actions").append(toggle, status);
+  }
   $("signout").onclick = action(account.signOut);
   $("refresh").onclick = action(refresh);
   await action(refresh)();

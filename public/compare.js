@@ -126,7 +126,7 @@ async function run(e) {
       scenario: $("scenario").value,
       seed: $("seed").value,
     });
-    const response = await fetch("/api/eval/comparison?" + q);
+    const response = await fetch("/api/eval/comparison?" + q, {headers: {Authorization: await account.authorization()}});
     if (!response.ok)
       throw Error(
         response.status === 429
