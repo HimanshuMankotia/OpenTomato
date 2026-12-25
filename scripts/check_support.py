@@ -31,12 +31,10 @@ def check(client, near):
             raise RuntimeError(f"{path} returned HTTP {response.status_code}")
         return response.json()
 
+    fleet = post("/api/eval/actors", {"near": near, "customers": 10, "restaurants": 1, "riders": 0})
     for index, (intent, language, question) in enumerate(cases):
         if index % 10 == 0:
-            fleet = post(
-                "/api/eval/actors", {"near": near, "customers": 1, "restaurants": 1, "riders": 0}
-            )
-            auth = {"Authorization": "Bearer " + fleet["customers"][0]["token"]}
+            auth = {"Authorization": "Bearer " + fleet["customers"][index // 10]["token"]}
             order = post(
                 "/api/orders",
                 {"restaurant_id": fleet["restaurants"][0]["id"], "total": 100, "delivery": near},
