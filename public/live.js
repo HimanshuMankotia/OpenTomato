@@ -97,8 +97,12 @@ function draw() {
     line([point, near]);
     return marker(point, "rider", "Simulated rider " + (i + 1), "R" + (i + 1));
   });
+  frame();
+}
+function frame() {
+  const { near, drops, starts } = layout;
   map.fitBounds([near, ...drops, ...starts], {
-    padding: [49, 52],
+    padding: [42, 76],
     maxZoom: 17,
     animate: false,
   });
@@ -384,7 +388,10 @@ async function init() {
       select(mode);
     } else setPoint(latlng);
   });
-  new ResizeObserver(() => map.invalidateSize()).observe($("map"));
+  new ResizeObserver(() => {
+    map.invalidateSize();
+    frame();
+  }).observe($("map"));
   $("engineering").ontoggle = () => {
     $("log").scrollTop = $("log").scrollHeight;
   };

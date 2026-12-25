@@ -20,6 +20,7 @@ async function verify(browser, mode, width) {
   const page = await browser.newPage({ viewport: { width, height: 850 } });
   const errors = [];
   const requests = [];
+  const interrupted = new Set();
   let dropped = false,
     inFlight = 0,
     overlap = 0,
@@ -46,6 +47,32 @@ async function verify(browser, mode, width) {
   if (local) {
     await page.route("https://tile.openstreetmap.org/**", (r) => r.abort());
     if (mode === "delivery") {
+      // Let the real server commit before dropping the response. Also
+      // interrupt one position before it reaches the server.
+      for (const [name, pattern] of [
+        ["create", "**/api/orders"],
+        ["payment", "**/api/payments/eval/*"],
+        ["ready", "**/api/orders/*/status"],
+        ["claim", "**/offers/*/accept"],
+        ["fix", "**/riders/*/location"],
+      ]) {
+        await page.route(pattern, async (route) => {
+          if (
+            interrupted.has(name) ||
+            (name === "ready" && !ready(route.request()))
+          )
+            return route.continue();
+          interrupted.add(name);
+          if (name !== "fix") {
+            const response = await route.fetch();
+            assert.ok(
+              response.ok(),
+              name + " must commit before losing its reply",
+            );
+          }
+          return route.abort("connectionreset");
+        });
+      }
       await page.route("**/track", (r) => {
         if (dropped) return r.continue();
         dropped = true;
@@ -86,7 +113,7 @@ async function verify(browser, mode, width) {
     assert.equal(
       await page.locator("#phase").getAttribute("data-state"),
       "complete",
-      detail,
+      detail + " " + log.slice(-150),
     );
     assert.equal(requests.filter((p) => p.endsWith("/actors")).length, 1);
     assert.ok(requests.some((p) => p.startsWith("/api/payments/eval/")));
@@ -113,7 +140,19 @@ async function verify(browser, mode, width) {
           log.includes("get_order_status"),
       );
       assert.match(await page.locator("#support").innerText(), /picked up/);
-      if (local) assert.ok(dropped && log.includes("reconnecting"));
+      if (local) {
+        assert.ok(dropped && log.includes("reconnecting"));
+        assert.equal(interrupted.size, 5);
+        assert.equal(
+          requests.filter((p) => p.includes("/payments/eval/")).length,
+          1,
+        );
+        assert.ok(
+          log.includes("Recovered committed payment") &&
+            log.includes("Recovered committed READY"),
+        );
+        assert.ok(log.includes("RETRY") && log.includes("200 ·"));
+      }
     } else if (mode === "expiry") {
       assert.equal(late, 1);
       assert.match(proof, /OFFER_EXPIRED/);

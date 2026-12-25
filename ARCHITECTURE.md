@@ -197,6 +197,10 @@ The route plan records its actual minimum margin in the existing decision JSON. 
 
 Only simulated GPS inputs are interpolated. Each movement waits for a matching or later server fix over SSE. A broken stream clears the displayed estimate and reconnects with a full snapshot. The browser rejects older timeline events and stale positions. Stop, page exit and the run deadline abort pending requests and readers. An interrupted run can leave committed rows in its isolated fleet. Unclaimed offers expire, inactive GPS ages out and unsuccessful searches eventually park. There is no background browser runner or privileged cleanup bypass.
 
+### Lost demo responses
+
+On a transport interruption the lab allows one more attempt for reads, the same keyed checkout, the same offer acceptance, a repeated point or a support question. It checks the customer snapshot before repeating a status transition. If that retry conflicts with a late commit, the stored status must match. Payment recovery is read-only. A successful payment in the order snapshot confirms the original operation. Fleet creation and payment are never automatically repeated. Explicit quota and application errors stop the run.
+
 ## Simulator transport and timing
 
 The [benchmark driver](scripts/simulate.py) times the first scheduled order through the last READY acknowledgement. It separately reports the launch span, remaining time after the last launch and server event spans. It continues to verify payment, order history, counts and slot limits after the timed phase. Its [transport](scripts/transport.py) uses 27 normal connections and nine reserved for slow requests. Neither policy changes the hosted assignment worker or the deadlines on real offers.

@@ -153,6 +153,50 @@ export class Run {
     this.emit("step", { index, title, detail, age: this.age });
   }
   async request(path, actor, body, options = {}) {
+    // A lost response doesn't mean a failed transaction. Retry a read, a
+    // keyed checkout, a claim on the same offer or a repeat position once.
+    // Never automatically create another fleet or issue another payment.
+    for (let attempt = 0; attempt <= 1; attempt++) {
+      this.signal.throwIfAborted();
+      try {
+        return await this.exchange(path, actor, body, options, attempt);
+      } catch (error) {
+        this.signal.throwIfAborted();
+        if (options.stream || error instanceof DemoError) throw error;
+        if (!["TypeError", "TimeoutError", "AbortError"].includes(error.name))
+          throw error;
+        if (options.confirm) {
+          const view = await options.confirm();
+          if (view) {
+            this.log(
+              "CHECK",
+              "Recovered committed " +
+                (body.status || "payment") +
+                " from the customer’s order",
+            );
+            return view;
+          }
+        }
+        const safe =
+          !body ||
+          options.key ||
+          body.status ||
+          path.endsWith("/accept") ||
+          path.endsWith("/location") ||
+          path === "support/ask";
+        if (!safe || attempt)
+          throw new DemoError(
+            "Could not confirm the last request. Check your connection before restarting.",
+          );
+        this.log(
+          "RETRY",
+          "Connection lost · one more attempt with the same input",
+        );
+        await this.wait(350);
+      }
+    }
+  }
+  async exchange(path, actor, body, options, attempt) {
     const method = body ? "POST" : "GET",
       start = performance.now();
     const headers = {};
@@ -161,7 +205,15 @@ export class Run {
     if (options.key) headers["Idempotency-Key"] = options.key;
     const signal = AbortSignal.any([
       this.signal,
-      AbortSignal.timeout(options.stream ? 65000 : 15000),
+      AbortSignal.timeout(
+        options.stream
+          ? 65000
+          : path === "eval/actors"
+            ? 15000
+            : attempt
+              ? 9500
+              : 6500,
+      ),
     ]);
     const label =
       "/api/" + path.split("?")[0].replace(/[0-9a-f-]{36}/gi, ":id");
@@ -195,6 +247,11 @@ export class Run {
     }
     if (options.stream && res.ok) return res;
     const data = await res.json();
+    if (attempt && res.status === 409 && options.confirm) {
+      // The first status change may have committed between read and retry.
+      const view = await options.confirm();
+      if (view) return view;
+    }
     if (options.late) {
       verify(
         res.status === 409 && data.error?.code === "OFFER_EXPIRED",
@@ -278,7 +335,17 @@ export class Run {
     }
   }
   status(order, actor, status) {
-    return this.request(`orders/${order.id}/status`, actor, { status });
+    return this.request(
+      `orders/${order.id}/status`,
+      actor,
+      { status },
+      {
+        confirm: async () => {
+          const view = await this.read(order);
+          return view.id === order.id && view.status === status ? view : null;
+        },
+      },
+    );
   }
   read(order) {
     return this.request(`orders/${order.id}`, order.customer);
@@ -357,6 +424,14 @@ export class Run {
           `payments/eval/${o.id}`,
           o.customer,
           {},
+          {
+            confirm: async () => {
+              const view = await this.read(o);
+              return view.id === o.id && view.payment_status === "SUCCEEDED"
+                ? { order_id: view.id, payment_status: view.payment_status }
+                : null;
+            },
+          },
         );
         verify(
           receipt.payment_status === "SUCCEEDED" && receipt.order_id === o.id,

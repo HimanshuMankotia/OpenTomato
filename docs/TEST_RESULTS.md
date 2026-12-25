@@ -4,6 +4,10 @@ The original measurements below were taken December 21, 2026. Dated follow-ups u
 
 ## December 25, 2026 · Dispatch lab
 
+**Connection recovery.** On the first deployment, `4f40048`, GitHub Actions passed [99 tests in 11.98 seconds](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/51703825631). A reused connection reset during the static check. All eight checked assets matched on fresh connections. The first hosted full delivery finished in 32 s. The capacity and timeout browser checks stopped with a generic connection or response error. Independent repetitions both passed, including a 30.22 s expiry and a 0.97 s release-to-assignment interval. The initial failures did not establish the exact failed hop or request. The independent signed walkthrough, capacity, surge, privacy and both time limit checks passed.
+
+The follow-up introduces bounded recovery. In the local browser test, the server committed order creation, payment, READY and offer acceptance before the test discarded each response. The first stream and one GPS upload also failed. The delivery finished in 31 s with a single payment call, one assignment event and four streamed drop-off fixes. The other scenarios passed including a batch serving B before A. Local PostgreSQL 19 passed 99 tests in 26.77 s. Real packet loss can still stop a run if the server state cannot be confirmed.
+
 The [live browser test](../tests/browser/live.cjs) ran on local PostgreSQL 19 with four workers and fresh Chrome contexts. The browser sent real HTTP requests and checked SSE, terminal history, redaction and layout at phone and desktop widths. No device GPS was requested. The following are individual local observations, including simulated movement and browser waits.
 
 | Scenario | Width | Elapsed | Evidence |

@@ -31,7 +31,7 @@ Choose **Run live demo** on the [homepage](https://opentomato.vercel.app) for on
 
 The lab rounds the network area hint to two decimal places or generates a labelled distance grid when unavailable. Test points are stored as evaluation data, so choose a public landmark. The browser generates actor actions and accelerated GPS inputs. The API calculates assignments, status, distances and ETA. Straight-line savings and time budgets are estimates. There is no road navigation or food safety prediction.
 
-**Stop demo** aborts browser work. Already committed orders remain in their isolated fleet. **Run again** starts with fresh identities. Each run is limited to 150 seconds. Desktop and mobile browser checks are in [live.cjs](tests/browser/live.cjs). This small demonstration is separate from the [300-order benchmark](docs/BENCHMARKS.md).
+**Stop demo** aborts browser work. Already committed orders remain in their isolated fleet. **Run again** starts with fresh identities. Each run is limited to 150 seconds. [Interrupted requests](ARCHITECTURE.md#lost-demo-responses) have bounded recovery. An unconfirmed payment or fleet creation stops the run. Desktop and mobile browser checks are in [live.cjs](tests/browser/live.cjs). This small demonstration is separate from the [300-order benchmark](docs/BENCHMARKS.md).
 
 ## Try a delivery
 
@@ -204,6 +204,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 24, 2026 | Codex compared Virginia with a separate Singapore stack and profiled locks, SQL execution, publication and commit. | [Regional results and limitations](docs/DEPLOYMENT_GEOGRAPHY.md) |
 | Dec 25, 2026 | Codex redesigned the delivery walkthrough, added a read-only availability check, evaluated support and forecasting, and tested reconnects, private tool inputs and cancellation. | [Test record](docs/TEST_RESULTS.md), [browser checks](tests/browser/overview.cjs) and [offline evaluation](scripts/evaluate_decisions.py) |
 | Dec 25, 2026 | Codex built the four live demos, added per-order margin evidence for assigned riders and admins, and exercised browser failures, concurrency, timeouts and recovery. | [Interview notes](docs/interview/DEMO.md), [browser checks](tests/browser/live.cjs) and [test record](docs/TEST_RESULTS.md) |
+| Dec 25, 2026 | Codex investigated interrupted hosted runs, added bounded transport recovery and checked lost responses after real database commits. | [Recovery rules](ARCHITECTURE.md#lost-demo-responses) and [fault injection](tests/browser/live.cjs) |
 
 `AI_MODEL=local` uses a small English multinomial Naive Bayes model. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. No model can supply order IDs or write statuses. The response is rendered from authenticated data. Unconfirmed delay causes return UNKNOWN. To opt into a gateway model, configure a tool-capable model ID and an authorized gateway account. Only the question and tool definitions leave the app in that mode. Avoid personal details in questions.
 
