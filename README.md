@@ -61,7 +61,7 @@ This is an isolated evaluation deployment. Payments are simulated, GPS sharing i
 
 ## Evaluation API access
 
-No shared password is needed. The UI provisions temporary identities at checkout. For API testing, POST the following body to `/api/eval/actors` or use **Try it out** under [Evaluation](https://opentomato.vercel.app/docs). Coordinates below are an illustrative test input only.
+The evaluator API requires no browser password. After sign-in the demo console provisions temporary identities at checkout. For API testing, POST the following body to `/api/eval/actors` or use **Try it out** under [Evaluation](https://opentomato.vercel.app/docs). Coordinates below are an illustrative test input only.
 
 ```json
 {"riders":2,"restaurants":1,"customers":1,"near":{"lat":12.971,"lng":77.594},"rider_capacity":2}
@@ -158,6 +158,10 @@ node overview.cjs http://127.0.0.1:8000
 node live.cjs http://127.0.0.1:8000
 ```
 
+Set `OPENTOMATO_PUBLIC_JUDGE=1` for the `live.cjs` command to use the public login button without a private login file. The server still needs its account manifest. Clear that flag for private tests. Allow the login quota to refill between suites (eight sign-ins per minute per IP).
+
+For private browser checks, set `OPENTOMATO_JUDGE_LOGINS` to the absolute path of the generated `judge-logins.txt`. Run `node login.cjs http://127.0.0.1:8000` for all four roles, public access, cookie rotation and logout. Run `node role-flow.cjs http://127.0.0.1:8000` on a disposable reviewer fleet. It updates the test kitchen location, sends controlled rider positions and creates a paid test delivery in three separate browser contexts.
+
 ## Feature status
 
 | Area | Status |
@@ -223,6 +227,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 25, 2026 | Codex evaluated local and external intent routing on 100 synthetic questions and integrated the multilingual local classifier. | [Support interview notes](docs/interview/SUPPORT.md) and [API check](scripts/check_support.py) |
 | Dec 25, 2026 | Codex added email/password sign-in, assigned role workspaces, private reviewer credentials and access-control regressions. | [Browser access tests](tests/browser/login.cjs) and [API access tests](tests/test_accounts.py) |
 | Dec 25, 2026 | Codex added the public judge demo, rotating browser tokens, regular-role live GPS and SSE tracking, and the private admin delay dashboard. | [Session and reuse tests](tests/test_accounts.py) and [role workflow tests](tests/browser/role-flow.cjs) |
+| Dec 27, 2026 | Codex verified session rotation, revocation and public demo restrictions, tied role actions to the newly created order and tested all four hosted demos including a batch retry. | [Browser results](docs/TEST_RESULTS.md#december-27-browser-checks) |
 
 `AI_MODEL=local` uses a small multilingual Naive Bayes classifier for English, Hindi and Hinglish questions. Replies use English templates and authenticated order data. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. Unconfirmed delay causes return UNKNOWN. Local mode makes no external AI calls. To reproduce the 100-question support check, run `uv run python -m scripts.check_support --url http://127.0.0.1:8000 --lat 12.971 --lng 77.594` against an evaluation deployment with a running database. This creates isolated test orders.
 

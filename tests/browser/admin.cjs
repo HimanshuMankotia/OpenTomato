@@ -14,21 +14,20 @@ function judge(role) {
   return { email, password };
 }
 
-async function provision(request, base) {
-  const response = await request.post(
-    new URL("/api/account/login", base).href,
-    {
-      data: judge("admin"),
-    },
-  );
-  if (!response.ok())
-    throw Error("Admin sign-in returned HTTP " + response.status());
-  return (await request.storageState()).cookies;
-}
-
 async function authenticate(page, base) {
   const url = new URL(base).origin;
-  await provision(page.context().request, url);
+  if (process.env.OPENTOMATO_PUBLIC_JUDGE === "1") {
+    await page.goto(url + "/login.html");
+    await page.getByRole("button", { name: "Use judge demo credentials" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.locator("#live-demo").waitFor();
+    return;
+  }
+  const response = await page.context().request.post(url + "/api/account/login", {
+    data: judge("admin"),
+  });
+  if (!response.ok())
+    throw Error("Admin sign-in returned HTTP " + response.status());
 }
 
 module.exports = { authenticate, judge };

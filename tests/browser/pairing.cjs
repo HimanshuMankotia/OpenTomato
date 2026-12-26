@@ -86,6 +86,8 @@ async function verify(browser, base, lat, lng) {
         Buffer.from(JSON.stringify(session)).toString("base64"),
       ),
   );
+  await observer.waitForURL("**/#customer");
+  await observer.locator('nav [href="#map"]').click();
   await observer.locator("#history .event").first().waitFor();
   await rider.goto(link, { waitUntil: "domcontentloaded" });
   await rider.waitForURL("**/#rider");
@@ -183,7 +185,7 @@ async function main() {
 }
 main().catch((e) => {
   console.error(
-    e.message.replace(/#join\/[^\s]+/g, "[private link]").slice(0, 250),
+    e.message.replace(/#(?:join|watch)\/[^\s]+/g, "[private link]").slice(0, 250),
   );
   process.exitCode = 1;
 });

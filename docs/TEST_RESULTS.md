@@ -2,6 +2,24 @@
 
 The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
 
+## December 27 browser checks
+
+Tested [32694d4](https://github.com/HimanshuMankotia/OpenTomato/commit/32694d4) on Vercel in fresh Chrome contexts without GitHub or Vercel sign-in. Local PostgreSQL 19 passed 102 tests in 63.46 s including spent refresh token reuse, family revocation and hashed storage.
+
+- [Login](../tests/browser/login.cjs) passed for all private roles including the admin delay report. Each pre-logout bearer was rejected after sign-out. The public judge opened demos and received 403 on the operations API. The seven-day refresh cookie was HttpOnly, Secure, SameSite Strict and scoped to `/api/account`. Reload rotated it. Access lifetime was 600 seconds.
+- [Three workspaces](../tests/browser/role-flow.cjs) completed a paid test delivery. After a controlled browser GPS change, the customer saw live ETA fall from 433 to 135 seconds and then saw DELIVERED. The local run measured 433 to 125 seconds. Physical phone movement remains unverified.
+- The [signed evaluator](../scripts/walkthrough.py) passed independently of browser login, including ownership, idempotency, payment gate, tamper and replay checks, expired offer rejection, reassignment, support and delivery. Offers were observed at 1.46 and 32.01 seconds. SSE reported 270 and 98 seconds.
+- Locally the [paired rider](../tests/browser/pairing.cjs) recovered a dropped GPS upload. Two viewers agreed after reconnect. [Earlier-stop privacy](../tests/browser/earlier.cjs) and comparison replay at 390 and 1366 px passed. After accounting for the required session rotation, the guide test confirmed no preview order writes and successful cancellation at 320, 390 and 1440 px.
+
+| Hosted public judge scenario | Observed behavior |
+| --- | --- |
+| Delivery, 35 s | Assignment in 3.19 s. Four support tools, four streamed drop-off fixes, ETA 153 to 60 s |
+| Expiry, 50 s | Expired after 30.25 s, late claim returned 409, next rider accepted from 649 m |
+| Capacity, 23 s | Two independent occupied slots, third order assigned 0.88 s after release |
+| Batch, 20 s on retry | First provisioning request timed out after 15 s. A fresh run delivered both orders. Estimated distance fell from 1,763.93 to 1,075.92 m, a modelled 39% saving |
+
+The successful runs recorded one assignment per order. The timeout did not establish whether the first fleet was created. All four local public-login scenarios also passed with fault injection. These small checks do not repeat the 300-order benchmark.
+
 ## December 25, 2026 · Dispatch lab
 
 **Connection recovery.** On the first deployment, `4f40048`, GitHub Actions passed [99 tests in 11.98 seconds](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/51703825631). A reused connection reset during the static check. All eight checked assets matched on fresh connections. The first hosted full delivery finished in 32 s. The capacity and timeout browser checks stopped with a generic connection or response error. Independent repetitions both passed, including a 30.22 s expiry and a 0.97 s release-to-assignment interval. The initial failures did not establish the exact failed hop or request. The independent signed walkthrough, capacity, surge, privacy and both time limit checks passed.

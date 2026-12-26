@@ -13,8 +13,8 @@ GitHub reports the public repository was created on December 21 at 14:40:57 IST.
 | Wed Dec 23 | Tested two viewers, dropped GPS uploads, reconnect, reordered fixes and paired rider access. Audited two independent slots and delayed queue messages. Physical phone movement on HTTPS remains unverified |
 | Thu Dec 24 | Replayed the [route and rush benchmarks](BENCHMARKS.md), checked radius boundaries, protected overlapping rider supply and [compared regions](DEPLOYMENT_GEOGRAPHY.md) |
 | Fri Dec 25 | Evaluated support paraphrases, tested privacy, compared forecast errors, added a four-step UI guide, prepared daily public-link checks and exercised [four live scenarios](https://opentomato.vercel.app/live.html) |
-| Sat Dec 26 | Verify all acceptance criteria against the latest deployed commit in a fresh browser. Prepare the submission and walkthrough. Submit only with the participant's explicit authorization |
-| Sun Dec 27 | Contingency for failures before 23:59 IST. Check for confirmation of receipt |
+| Sat Dec 26 | The scheduled final review missed its IST window. Full submission verification remains outstanding |
+| Sun Dec 27 | [Browser and evaluator checks](TEST_RESULTS.md#december-27-browser-checks) completed. Submission requires explicit participant approval before 23:59 IST |
 
 For each work day, inspect the current branch, implement and test a useful improvement, commit only substantive verified changes, then check GitHub Actions and the corresponding Vercel deployment. Check the active local reminder and release history before starting a duplicate run.
 

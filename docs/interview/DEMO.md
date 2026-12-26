@@ -2,6 +2,14 @@
 
 [app.js](../../public/app.js) · [app.py](../../app.py) · [tracking.py](../../tomato/tracking.py) · [overview.cjs](../../tests/browser/overview.cjs) · [pairing.cjs](../../tests/browser/pairing.cjs)
 
+**How can judges try the admin console without seeing private deliveries?**
+
+[accounts.py](../../tomato/accounts.py) checks the selected role against the account and gives the public login a separate demo role. It can run an isolated evaluation fleet. The private operations API requires admin authority on every request. [login.cjs](../../tests/browser/login.cjs) checks direct API denial and the browser redirect. It also verifies that logout invalidates an existing bearer. The server pays for an indexed session lookup per browser request to enforce revocation before JWT expiry.
+
+**How do you know each browser acts on the same order?**
+
+Two orders can have the same total, and a rider can have two jobs. [role-flow.cjs](../../tests/browser/role-flow.cjs) reads the checkout response and matches the displayed ID prefix in each workspace. It scans visible rows in linear time. An ambiguous match fails the test instead of selecting the first row.
+
 **What drives the progress bar?**
 
 I map each server status to one of five stages. Payment and rider assignment have their own labels because neither changes the kitchen stage. I hide the bar on cancellation. I redraw the five steps only when status changes, so a new GPS fix costs no progress updates. Rendering the full event history still costs linear time in the event count.

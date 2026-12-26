@@ -18,7 +18,8 @@ const { judge } = require("./admin.cjs");
     const page = await context.newPage();
     page.setDefaultTimeout(25000);
     page.on("pageerror", (e) => errors.push(e.name));
-    await page.route("https://tile.openstreetmap.org/**", (r) => r.abort());
+    if (["localhost", "127.0.0.1"].includes(new URL(base).hostname))
+      await page.route("https://tile.openstreetmap.org/**", (r) => r.abort());
     await page.goto(base + "/login.html");
     await page.selectOption('[name="role"]', role);
     const { email, password } = judge(role);
@@ -45,11 +46,17 @@ const { judge } = require("./admin.cjs");
       .getByLabel("Drop-off longitude")
       .fill(String(near.longitude + 0.002));
     await buyer.getByLabel("Order total").fill("123.45");
+    const created = buyer.waitForResponse(
+      (r) => r.url() === base + "/api/orders" && r.request().method() === "POST",
+    );
     await buyer.getByRole("button", { name: "Place order" }).click();
-    const item = buyer
-      .locator("#deliveries section")
-      .filter({ hasText: "123.45" })
-      .first();
+    // Other orders may have the same amount, including unfinished test runs.
+    const response = await created;
+    assert.equal(response.status(), 201);
+    const { id } = await response.json();
+    const order = (page) =>
+      page.locator("#deliveries section").filter({ hasText: id.slice(0, 8) });
+    const item = order(buyer);
     await item.getByRole("button", { name: "Confirm test payment" }).click();
     await item.getByRole("button", { name: "Track live" }).click();
     await buyer
@@ -57,23 +64,18 @@ const { judge } = require("./admin.cjs");
       .getByText(/PLACED/)
       .waitFor();
     await shop.locator("#refresh").click();
-    const kitchen = shop
-      .locator("#deliveries section")
-      .filter({ hasText: "123.45" })
-      .first();
+    const kitchen = order(shop);
     await kitchen.getByRole("button", { name: "Accept order" }).click();
     await kitchen.getByRole("button", { name: "Mark ready" }).click();
-    const offer = rider
-      .getByRole("button", { name: "Accept offer", exact: true })
-      .first();
+    const ownTask = order(rider);
+    const offer = ownTask.getByRole("button", { name: "Accept offer", exact: true });
     for (let tries = 0; tries < 18 && !(await offer.count()); tries++) {
       await rider.locator("#refresh").click();
       await rider.waitForTimeout(800);
     }
     await offer.click();
-    await rider
+    await ownTask
       .getByRole("button", { name: "Confirm pickup", exact: true })
-      .first()
       .click();
     await buyer
       .locator("#tracking-status")
@@ -83,18 +85,18 @@ const { judge } = require("./admin.cjs");
     await rider
       .context()
       .setGeolocation({ ...near, latitude: near.latitude + 0.003 });
-    await buyer.waitForFunction(
-      (prev) => document.querySelector("#tracking-status").textContent !== prev,
-      initial,
-    );
+    await buyer.waitForFunction((seconds) => {
+      const text = document.querySelector("#tracking-status").textContent;
+      const match = text.match(/ETA (\d+)/);
+      return match && Number(match[1]) < seconds;
+    }, Number(initial.match(/ETA (\d+)/)[1]));
     const next = await buyer.locator("#tracking-status").textContent();
     assert.ok(
       Number(next.match(/ETA (\d+)/)[1]) <
         Number(initial.match(/ETA (\d+)/)[1]),
     );
-    await rider
+    await ownTask
       .getByRole("button", { name: "Confirm delivery", exact: true })
-      .first()
       .click();
     await buyer
       .locator("#tracking-status")
@@ -105,6 +107,7 @@ const { judge } = require("./admin.cjs");
     assert.deepEqual(errors, []);
     console.log(
       "Private customer, restaurant and rider lifecycle, continuous GPS, SSE ETA and delivery passed",
+      initial, "to", next,
     );
   } finally {
     await browser.close();

@@ -1,6 +1,6 @@
 const { authenticate } = require("./admin.cjs");
 // Two customers, real evaluation orders, two independent browser contexts.
-// Only the viewer's own customer token enters its browser storage.
+// Each viewer holds only its own customer token in page memory.
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
 const { chromium } = require("playwright");
@@ -135,6 +135,8 @@ async function main() {
   }
 }
 main().catch((e) => {
-  console.error(e.message.slice(0, 250));
+  console.error(
+    e.message.replace(/#(?:join|watch)\/[^\s]+/g, "[private link]").slice(0, 250),
+  );
   process.exitCode = 1;
 });

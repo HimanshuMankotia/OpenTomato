@@ -64,7 +64,8 @@ async function verify(browser, base, width) {
   assert.equal(await page.locator(".pin").count(), 2);
   assert.equal(await page.locator(".leaflet-overlay-pane path").count(), 1);
   await fits();
-  assert.deepEqual(writes, []);
+  // A new page rotates its session once. Preview must never create a fleet.
+  assert.deepEqual(writes, ["/api/account/refresh"]);
   await page.fill("#total", "198.50");
   await page.click("#place");
   await page.locator("#pay").waitFor();
@@ -72,7 +73,11 @@ async function verify(browser, base, width) {
     await page.locator("#journey [aria-current]").textContent(),
     "Placed",
   );
-  assert.deepEqual(writes, ["/api/eval/actors", "/api/orders"]);
+  assert.deepEqual(writes, [
+    "/api/account/refresh",
+    "/api/eval/actors",
+    "/api/orders",
+  ]);
   await fits();
   page.once("dialog", (dialog) => dialog.accept());
   await page.click("#cancel");

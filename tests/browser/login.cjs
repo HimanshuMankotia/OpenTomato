@@ -62,22 +62,22 @@ async function verify(browser, base, role, width) {
         ).status(),
         403,
       );
-      const session = await context.request.get(base + "/api/account/session", {
-        headers: {
-          Authorization: await page.evaluate(() => account.authorization()),
-        },
-      });
-      assert.equal((await session.json()).role, role);
     }
     assert.ok(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    const headers = {
+      Authorization: await page.evaluate(() => account.authorization()),
+    };
+    const sessionUrl = base + "/api/account/session";
+    const current = await context.request.get(sessionUrl, { headers });
+    assert.equal((await current.json()).role, role);
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.waitForURL("**/login.html");
     assert.equal(
-      (await context.request.get(base + "/api/account/session")).status(),
+      (await context.request.get(sessionUrl, { headers })).status(),
       401,
     );
     assert.deepEqual(errors, []);
@@ -105,6 +105,23 @@ async function verifyGuest(browser, base) {
       .click();
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.locator("#live-demo").waitFor();
+    const cookie = async () => {
+      const cookies = await page.context().cookies(base + "/api/account/refresh");
+      const refresh = cookies.find((item) => item.name === "tomato_refresh");
+      assert.ok(refresh?.httpOnly);
+      assert.equal(refresh.sameSite, "Strict");
+      assert.equal(refresh.path, "/api/account");
+      if (base.startsWith("https://")) assert.ok(refresh.secure);
+      const remaining = refresh.expires - Date.now() / 1000;
+      assert.ok(remaining > 6 * 86400 && remaining <= 7 * 86400 + 5);
+      return refresh.value;
+    };
+    const before = await cookie();
+    await page.reload();
+    await page.locator("#live-demo").waitFor();
+    // Use a boolean assertion so failures never print cookie or bearer values.
+    assert.ok((await cookie()) !== before, "Reload must rotate the refresh token");
+    assert.equal(await page.evaluate(async () => (await account.ready).expires_in), 600);
     const headers = {
       Authorization: await page.evaluate(() => account.authorization()),
     };
