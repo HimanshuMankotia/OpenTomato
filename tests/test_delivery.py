@@ -532,6 +532,17 @@ def test_contract_and_rate_window(api):
             assert res.status_code == 429 and res.json()["error"]["code"] == "RATE_LIMITED"
 
 
+def test_health_reports_missing_release_migration(api, monkeypatch):
+    import app as application
+
+    response = api.get("/api/health")
+    assert response.json() == {"ok": True, "evaluation": True}
+    monkeypatch.setattr(
+        application, "required_migrations", application.required_migrations | {"missing.sql"}
+    )
+    assert api.get("/api/health").json() == {"ok": False, "evaluation": True}
+
+
 def test_incompatible_destinations_use_independent_slots(api):
     u, s, (r,), _ = setup(api, n=1)
     ping(api, r)

@@ -1,6 +1,14 @@
 # OpenTomato evidence checklist
 
-Browser evidence updated December 27, 2026. The brief assigns 100 base points to eight categories. It describes 30 shared bonus points without individual feature weights. The ranges below are coverage labels for the published totals. The live project and the 20-minute walkthrough each count for half of the round. Only the organizer scores them.
+Audited December 27, 2026 IST against the Tomato Round 2 brief. The brief assigns 100 base points to eight categories and 30 shared bonus points without individual feature weights. The ranges below map evidence to the published totals. The organizer scores the hidden tests and walkthrough.
+
+## Final production exercise
+
+The production API on `8e8cbe4` passed the signed order walkthrough using the exact contest webhook value. The altered raw body returned 401 and the replay returned 409. The nearest offer was observed after 0.57 s. The replacement was observed after 31.21 s from READY. The expired claim was rejected, SSE ETA moved from 270 to 98 seconds, and the delivery completed. Evaluator actors were issued with evaluation enabled. Successful token issuance exercises the server guards requiring a JWT key of at least 32 characters and separate signing keys. The Vercel production environment lists the required variables as hidden. The database responded during the test.
+
+The uniform 300-order, 100-rider run recorded 200 distinct assignments and 100 waiting orders. Rider load peaked at two and occupancy violations were zero. The driver sent 2,456 GPS updates at 470 ms p95. All 300 orders reached READY. The server took 120.393 s from first PLACED through last READY, and the Windows client acknowledged the final response in **120.704 s** against a 120 s target, with zero retries or hedges. An [earlier same-region run](BENCHMARKS.md#hosted-client-comparison) finished in 119.760 s. The outcome is sensitive to the network and the judge's result remains unverified.
+
+The hosted support evaluation handled all 100 questions with grounded test-order facts. Intent selection scored 81/100 overall, with 31/40 English, 26/30 Hindi and 24/30 Hinglish. Both required prompts passed. Measured p95 was 412.453 ms. The signed walkthrough exercised moving, assigned-order support as well as ETA. The unpaid evaluation bank measures intent routing and fact consistency.
 
 | Coverage | Published points | Verification | Caveat |
 | --- | ---: | --- | --- |
@@ -18,7 +26,15 @@ Browser evidence updated December 27, 2026. The brief assigns 100 base points to
 | Surge | Shared +30 | [Hosted bonus walkthrough](TEST_RESULTS.md) verified a rider at 4,453 m was excluded until local demand increased | [Local demand and free slots](../tomato/pressure.py) control radius. The forecast is advisory |
 | Rate limits | Shared +30 | [Hosted support check](TEST_RESULTS.md) verified 15 successful responses and HTTP 429 on request 16 | [Shared token buckets](../tomato/limits.py), concurrency caps for support and analytics, Retry-After and per-address provisioning |
 
-### Interactive evidence
+## Bonus evidence
+
+| Feature | December 27 hosted result |
+| --- | --- |
+| Batching | Both orders delivered. The modelled route changed from 1,445.54 m separate to 889.56 m shared (38.46%). Support and tracking exposed only the viewer's own delay information. Both freshness and promise boundary cases kept the jobs independent. |
+| Surge-aware assignment | At critical local pressure, the worker expanded to 6 km and offered to a rider 4,453 m away. A separate non-surge assignment used a rider 111 m away. |
+| Rate limiting | Support returned 429 on request 17 with a positive Retry-After. The remaining delivery completed during throttling. Shared limits and actor isolation are also covered by the integration tests. |
+
+## Interactive evidence
 
 [Run the four dispatch scenarios](https://opentomato.vercel.app/live.html) and open Engineering View. The delivery covers M2, M5, test payment and grounded support. Offer expiry and simultaneous READY calls illustrate M4, while the shared route shows the batching policy and its timing margins. The [browser test](../tests/browser/live.cjs) checks these isolated small runs. The official concurrency workload and scoring remain separate.
 
@@ -28,8 +44,10 @@ The [schema regression](../tests/test_delivery.py) pins the methods and paths. T
 
 ## Submission gates
 
-- Public GitHub and live access verified on Dec 21. Recheck public status, private browser access, secret scans, source SHA, deploy health, CI and all evidence before handoff.
-- Both author and commit timestamps through 32694d4 showed commits on Dec 21, 22, 23, 24 and 25 IST, with 4, 1, 9, 8 and 7 commits respectively.
-- The supplied brief gives December 21, 2026 at midnight IST as the start. GitHub reports repository creation at 14:40:57 IST the same day.
+- The public origin is `HimanshuMankotia/OpenTomato`. The history has genuine commits on Dec 21, 22, 23, 24, 25 and 27 IST. Both author and committer timestamps are preserved.
+- GitHub reports repository creation at 14:40:57 IST on Dec 21, after the supplied midnight start. The [organizer's public timeline](https://acciojob.com/aiopen) confirms the Round 2 dates. Exact organizer portal rules and acceptance are judge-side.
+- The README includes setup, environment and login instructions, test commands, feature status, measured evidence, known limitations and AI usage. The architecture includes component, entity and dispatch diagrams, concurrency, recovery and scaling.
+- Fresh Chrome sessions exercised all four roles, the public judge login, private operations isolation and session revocation. Physical phone GPS remains unverified. The [hosted availability workflow](https://github.com/HimanshuMankotia/OpenTomato/actions/workflows/demo-availability.yml) checks the live service through January 31. Future uptime remains subject to free-tier limits.
+- The release health check now reports failure when a required migration is missing. A rollback can retain newer additive migrations. Use a known-good Vercel deployment and recheck health, auth, queues and signed payment before relying on the rollback.
 - Use the [production alias](https://opentomato.vercel.app). The [Singapore comparison](DEPLOYMENT_GEOGRAPHY.md) used isolated data and separate signing credentials. The production evaluator configuration remains in Virginia.
 - See [the work calendar](REVIEW.md). The participant must explicitly authorize submission.

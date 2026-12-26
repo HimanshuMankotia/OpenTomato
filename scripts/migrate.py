@@ -7,12 +7,16 @@ import psycopg
 from dotenv import load_dotenv
 
 
+def migration_files():
+    return sorted((Path(__file__).resolve().parents[1] / "migrations").glob("*.sql"))
+
+
 def migrate():
     load_dotenv()
     with psycopg.connect(os.environ["DATABASE_URL"]) as c:
         c.execute("SELECT pg_advisory_xact_lock(hashtext('opentomato-migrate'))")
         c.execute("CREATE TABLE IF NOT EXISTS tomato_schema (version text primary key)")
-        for file in sorted((Path(__file__).resolve().parents[1] / "migrations").glob("*.sql")):
+        for file in migration_files():
             if c.execute(
                 "INSERT INTO tomato_schema VALUES(%s) ON CONFLICT DO NOTHING RETURNING version",
                 (file.name,),

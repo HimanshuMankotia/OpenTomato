@@ -14,8 +14,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
+from scripts.migrate import migration_files
 from tomato import accounts, dispatch, orders, support, tracking
-from tomato.core import EVAL, HOSTED, Error, auth, client_ip, db, one, require
+from tomato.core import EVAL, HOSTED, Error, auth, client_ip, db, require
 from tomato.limits import limit, optional_work
 from tomato.models import (
     Actors,
@@ -41,6 +42,7 @@ Sign the original webhook bytes with HMAC-SHA256 over timestamp + '.' + body. Se
     responses={n: {"model": Failure} for n in [401, 403, 404, 409, 422, 429, 503]},
 )
 log = logging.getLogger("tomato")
+required_migrations = frozenset(file.name for file in migration_files())
 app.include_router(accounts.router)
 
 
@@ -92,7 +94,8 @@ async def invalid(req, exc):
 @app.get("/api/health", tags=["Operations"])
 def health():
     with db() as c:
-        return {"ok": bool(one(c, "SELECT version FROM tomato_schema LIMIT 1")), "evaluation": EVAL}
+        installed = {row["version"] for row in c.execute("SELECT version FROM tomato_schema")}
+    return {"ok": bool(required_migrations) and required_migrations <= installed, "evaluation": EVAL}
 
 
 @app.post("/api/eval/actors", tags=["Evaluation"], response_model=Credentials)
