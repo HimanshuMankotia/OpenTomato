@@ -36,13 +36,11 @@ sequenceDiagram
     participant W as Worker
     participant R as Rider
     K->>API: Mark paid ACCEPTED order READY
-    API->>DB: Lock order and check owner, payment and state
-    par Database write
-        API->>DB: Write READY, event and dispatch job together
-    and Queue publication
-        API->>Q: Publish order ID and database deadline
-        Q-->>API: Message accepted
-    end
+    API->>DB: Charge restaurant status quota
+    API->>DB: Guard on owner, payment and ACCEPTED, then write READY, event and job
+    DB-->>API: Return order and due time while holding the row lock
+    API->>Q: Publish order ID and database deadline
+    Q-->>API: Message accepted
     API->>DB: Commit all three writes
     API-->>K: READY response
     Q->>W: Deliver at least once

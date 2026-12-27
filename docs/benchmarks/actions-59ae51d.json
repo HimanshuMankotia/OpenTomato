@@ -1,0 +1,126 @@
+{
+  "orders": 300,
+  "riders": 100,
+  "restaurants": 1,
+  "multi_restaurant_riders": 0,
+  "submission_seconds": 119.888,
+  "server_intake_span_s": 119.608,
+  "server_placed_to_last_ready_s": 119.778,
+  "server_max_placement_gap_s": 0.607,
+  "pacing": "uniform",
+  "budget_seconds": 120.0,
+  "within_budget": true,
+  "last_launch_seconds": 119.602,
+  "final_drain_seconds": 0.287,
+  "last_completed_checkout": {
+    "launch_s": 119.602,
+    "duration_ms": 287,
+    "responses": [
+      {
+        "operation": "create_order",
+        "connection": "reused",
+        "status": 201,
+        "app_ms": 7.5,
+        "response_ms": 60.7
+      },
+      {
+        "operation": "payment",
+        "connection": "reused",
+        "status": 200,
+        "app_ms": 4.5,
+        "response_ms": 49.3
+      },
+      {
+        "operation": "ACCEPTED",
+        "connection": "reused",
+        "status": 200,
+        "app_ms": 5.4,
+        "response_ms": 64.2
+      },
+      {
+        "operation": "READY",
+        "connection": "reused",
+        "status": 200,
+        "app_ms": 56.5,
+        "response_ms": 111.5
+      }
+    ]
+  },
+  "create_to_ready_p95_ms": 331,
+  "hedge_enabled": false,
+  "transport": {
+    "force_fresh": false,
+    "timing_by_operation": {
+      "other": {
+        "samples": 1,
+        "app_p95_ms": 30.6,
+        "outside_app_p95_ms": 118.1
+      },
+      "location": {
+        "samples": 2438,
+        "app_p95_ms": 16.2,
+        "outside_app_p95_ms": 67.8
+      },
+      "create_order": {
+        "samples": 300,
+        "app_p95_ms": 9.1,
+        "outside_app_p95_ms": 64.7
+      },
+      "offers": {
+        "samples": 3896,
+        "app_p95_ms": 7.8,
+        "outside_app_p95_ms": 63.3
+      },
+      "payment": {
+        "samples": 300,
+        "app_p95_ms": 8.5,
+        "outside_app_p95_ms": 64.8
+      },
+      "ACCEPTED": {
+        "samples": 300,
+        "app_p95_ms": 8.8,
+        "outside_app_p95_ms": 64.1
+      },
+      "READY": {
+        "samples": 300,
+        "app_p95_ms": 83.6,
+        "outside_app_p95_ms": 67.0
+      },
+      "accept": {
+        "samples": 200,
+        "app_p95_ms": 35.5,
+        "outside_app_p95_ms": 62.2
+      },
+      "read_order": {
+        "samples": 300,
+        "app_p95_ms": 89.2,
+        "outside_app_p95_ms": 54.3
+      }
+    },
+    "request_sends": {
+      "fresh": 36,
+      "reused": 7999
+    },
+    "pool_wait_p95_ms": 0,
+    "connect_p95_ms": 52,
+    "response_p95_ms": 92,
+    "hedges_scheduled": {},
+    "hedge_requests": {},
+    "attempt_failures": {},
+    "hedge_wins": {},
+    "recent_errors": []
+  },
+  "peak_occupancy_violations": 0,
+  "assignment_events": 200,
+  "states": {
+    "ASSIGNED": 200,
+    "SEARCHING": 100
+  },
+  "max_load": 2,
+  "gps_writes": 2438,
+  "gps_p95_ms": 118,
+  "ready_to_accept_p95_ms": 1316,
+  "unique_assignments": 200,
+  "transport_retries": {},
+  "retries_by_operation": {}
+}

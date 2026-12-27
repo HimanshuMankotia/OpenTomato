@@ -2,9 +2,31 @@
 
 The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
 
+## Live fixed-pacing dispatch on December 27
+
+The [production API](https://opentomato.vercel.app/docs) ran the same simulator before and after the READY change. Each run used 300 orders, 100 moving riders with two slots each, one kitchen, one launch every 400 ms and hedging disabled. Timing starts at the first scheduled launch and ends when the client receives the last READY response. The script then checks each order's persisted timeline and rider assignment. Riders retain their slots for this test, so 200 simultaneous assignments fill the fleet.
+
+| Live client and application revision | Final READY acknowledgement | Server first PLACED to last READY | Unique assignments / searching | Peak load / capacity violations | Transport retries |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Windows before, 57dc90e](benchmarks/windows-57dc90e.json) | 120.743 s | 120.439 s | 200 / 100 | 2 / 0 | 0 |
+| [Windows after, 59ae51d](benchmarks/windows-59ae51d.json) | 120.646 s | 120.338 s | 200 / 100 | 2 / 0 | 0 |
+| [GitHub-hosted Ubuntu, 59ae51d](benchmarks/actions-59ae51d.json) | **119.888 s** | 119.778 s | 200 / 100 | 2 / 0 | 0 |
+
+The [independent runner](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/52104232684) met the deadline by 112 ms against the same deployment after the Windows run finished. Both clients verified every order's assignment history with zero duplicates. The runner location of the organizer's simulator is unknown. The [manual benchmark workflow](../.github/workflows/live-dispatch.yml) checks the time limit and capacity counts separately.
+
+**The original Windows client still missed by 646 ms.** The final order launched at 119.601 s and needed 1,045 ms to complete four sequential HTTPS requests. Handler timings totalled 55.2 ms. The remaining time includes transport, platform and client overhead. The run finished 97 ms earlier, while checkout p95 rose from 1,412 to 1,650 ms and READY handler p95 rose from 258.9 to 262.6 ms. One before-and-after pair does not establish a general latency improvement.
+
+The ordinary READY path now uses a guarded SQL update to lock the paid, accepted order and insert the event and job. It waits for broker acknowledgement before commit. Across 220 local orders the profiler counted two application SQL calls for READY including quota, bringing the four-request checkout to five. All 114 regression tests passed locally and [in CI](https://github.com/HimanshuMankotia/OpenTomato/actions/runs/52103925068), including competing READY requests, acceptance still in flight, worker rollback and lost broker acknowledgement.
+
+Run with the evaluation webhook fixture in the environment.
+
+```sh
+uv run python -m scripts.simulate --url https://opentomato.vercel.app --orders 300 --riders 100 --seconds 120 --uniform --no-hedge --lat 12.971 --lng 77.594
+```
+
 ## December 27 evaluator review fixes
 
-Before these changes, the hosted fixed-arrival run on `25f532a` took 120.885 s through the final READY acknowledgement. It recovered 72 socket timeouts. The last launch at 119.609 s left 391 ms for four sequential requests. There were 200 unique assignments, 100 searches and zero capacity violations. The hosted deadline remains unverified on the revised code.
+Before these changes, the hosted fixed-arrival run on `25f532a` took 120.885 s through the final READY acknowledgement. It recovered 72 socket timeouts. The last launch at 119.609 s left 391 ms for four sequential requests. There were 200 unique assignments, 100 searches and zero capacity violations. These measurements predate the [live follow-up](#live-fixed-pacing-dispatch-on-december-27).
 
 Local PostgreSQL 19 passed 46 focused tests in 29.84 s. These covered concurrent payment visibility, quota, role and checkout validation, geographic wakeups, delivered-offer retries and support. The generated OpenAPI document matched all 27 paths and schemas on `25f532a`. The [SQL profiler](../scripts/profile_backend.py) counted one SQL call per paid acceptance over 220 samples. Two short loopback simulations used eight orders, two kitchens and three riders each. Both finished with six assignments and two searches. The persistent pool reused 51 connections across 59 sends. The fresh control used 59 new connections. These runs check instrumentation and invariants only.
 
@@ -15,7 +37,7 @@ Local PostgreSQL 19 passed 46 focused tests in 29.84 s. These covered concurrent
 
 The second set was written and scored before changing the router. It has 15 questions per language, with 14 correct in each. The original 100 informed development. Both sets are synthetic and exercise unpaid orders. Timings exclude public network latency. Both required prompts selected the expected tools and the API returned consistent authorized facts across all 145 requests.
 
-The full local retest passed 112 tests in 50.02 s on PostgreSQL 19. Ruff and browser JavaScript syntax checks passed. With fixed arrival spacing and no hedging, the local simulator acknowledged all 300 orders through READY in 119.639 s. The server recorded 119.612 s from first PLACED to last READY. The 100 moving riders held 200 unique assignments and 100 orders remained searching. Peak load was two, with zero capacity violations and zero transport retries. Checkout p95 was 159 ms and READY-to-accept p95 was 1,151 ms. This run used loopback and local workers. The public deadline still needs a hosted run on the revised code.
+The full local retest passed 112 tests in 50.02 s on PostgreSQL 19. Ruff and browser JavaScript syntax checks passed. With fixed arrival spacing and no hedging, the local simulator acknowledged all 300 orders through READY in 119.639 s. The server recorded 119.612 s from first PLACED to last READY. The 100 moving riders held 200 unique assignments and 100 orders remained searching. Peak load was two, with zero capacity violations and zero transport retries. Checkout p95 was 159 ms and READY-to-accept p95 was 1,151 ms. This run used loopback and local workers. See the [subsequent production measurements](#live-fixed-pacing-dispatch-on-december-27) for fixed pacing on the public deployment.
 
 ## December 27 marketplace
 

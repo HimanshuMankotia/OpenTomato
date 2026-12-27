@@ -4,6 +4,8 @@ Audited December 27, 2026 IST against the Tomato Round 2 brief. The brief assign
 
 ## Final production exercise
 
+The [December 27 fixed-pacing comparison](TEST_RESULTS.md#live-fixed-pacing-dispatch-on-december-27) on `59ae51d` measured 119.888 s from the GitHub runner and 120.646 s from Windows. Both verified all 300 timelines, 200 unique assignments, zero duplicate assignments and peak rider load two. The walkthroughs below describe earlier releases.
+
 The production API on `8e8cbe4` passed the signed order walkthrough using the exact contest webhook value. The altered raw body returned 401 and the replay returned 409. The nearest offer was observed after 0.57 s. The replacement was observed after 31.21 s from READY. The expired claim was rejected, SSE ETA moved from 270 to 98 seconds, and the delivery completed. Evaluator actors were issued with evaluation enabled. Successful token issuance exercises the server guards requiring a JWT key of at least 32 characters and separate signing keys. The Vercel production environment lists the required variables as hidden. The database responded during the test.
 
 The uniform 300-order, 100-rider run recorded 200 distinct assignments and 100 waiting orders. Rider load peaked at two and occupancy violations were zero. The driver sent 2,456 GPS updates at 470 ms p95. All 300 orders reached READY. The server took 120.393 s from first PLACED through last READY, and the Windows client acknowledged the final response in **120.704 s** against a 120 s target, with zero retries or hedges. An [earlier same-region run](BENCHMARKS.md#hosted-client-comparison) finished in 119.760 s. The outcome is sensitive to the network and the judge's result remains unverified.

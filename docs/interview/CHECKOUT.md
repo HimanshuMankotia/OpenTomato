@@ -23,3 +23,7 @@ In [orders.py](../../tomato/orders.py) the quota result now gates the create in 
 **What changed in the December 27 review?**
 
 For an already paid order the restaurant's ACCEPTED call now spends the status token, updates the owned PLACED order and records its event in one SQL statement. That brings the common checkout path from eight SQL calls to six. A payment still committing can be invisible to that statement. The fallback takes the order lock and reads the committed timeline without charging the quota again. The four HTTP requests remain sequential.
+
+**How does the current READY path work?**
+
+When the restaurant's acceptance has committed, the READY update checks ownership, fleet, payment and state. That update takes the order lock. The same SQL statement records the event and dispatch job. The API waits for the queue to acknowledge the database deadline before committing. A competing acceptance that was invisible to the first statement gets a locked recheck. Across 220 test orders, the entire checkout used five application SQL calls, including the separate READY quota check. The four sequential HTTPS calls still determine how much time the network adds. See the [production timing comparison](../TEST_RESULTS.md#live-fixed-pacing-dispatch-on-december-27).
