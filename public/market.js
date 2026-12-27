@@ -41,17 +41,23 @@ const market = (() => {
     const search = field("Search dishes, kitchens or areas", "", "search");
     const city = el("select");
     city.setAttribute("aria-label", "City");
-    const cities = Array.from(new Set(kitchens.map((k) => k.city)));
-    city.append(
-      ...cities.map((c) => new Option(c, c)),
-      new Option("All cities", ""),
-    );
+    function updateCities() {
+      const current = city.value;
+      const cities = new Set(kitchens.map((k) => k.city));
+      city.replaceChildren(
+        new Option("All cities", ""),
+        ...Array.from(cities, (name) => new Option(name, name)),
+      );
+      if (cities.has(current)) city.value = current;
+    }
+    updateCities();
     const toolbar = el("div", undefined, "market-tools");
     toolbar.append(
       city,
       search,
       button("Use my location", async () => {
         const p = await locate();
+        if (busy || !kitchens.length) return;
         const nearest = [...kitchens].sort(
           (a, b) => map.distance(coords(a), p) - map.distance(coords(b), p),
         )[0];
@@ -77,6 +83,7 @@ const market = (() => {
     const basket = el("div", undefined, "basket");
     const catalogue = el("div");
     const count = el("p");
+    count.setAttribute("role", "status");
     const cards = el("div", undefined, "kitchen-cards");
     catalogue.append(count, cards);
     side.append(mapNode, info, basket);
@@ -85,6 +92,7 @@ const market = (() => {
     const map = mapAt(mapNode),
       markers = L.layerGroup().addTo(map);
     const cart = new Map();
+    let activeCity = city.value;
     let selected,
       pin,
       point,
@@ -134,6 +142,7 @@ const market = (() => {
         return;
       if (selected !== k) cart.clear();
       selected = k;
+      city.value = k.city;
       message.textContent = "";
       drawMenu();
       render();
@@ -222,8 +231,58 @@ const market = (() => {
         message,
       );
     }
-    function render(fit = true) {
+    function changeCity(name) {
+      // A native select has already changed by the time its event fires.
+      // Restore the previous filter until the switch is confirmed.
+      city.value = activeCity;
+      if (busy) return;
+      if (selected && name && selected.city !== name) {
+        if (cart.size && !confirm("Clear your cart to change cities?")) return;
+        selected = null;
+        cart.clear();
+        drawMenu();
+      }
+      city.value = name;
+      render();
+    }
+    function drawMarkers(shown) {
       markers.clearLayers();
+      const groups = new Map();
+      for (const kitchen of shown) {
+        if (!groups.has(kitchen.city)) groups.set(kitchen.city, []);
+        groups.get(kitchen.city).push(coords(kitchen));
+      }
+      // At national scale the individual kitchen pins would overlap.
+      if (groups.size > 1) {
+        for (const [name, pins] of groups) {
+          const label = name + " · " + pins.length;
+          const marker = L.marker(L.latLngBounds(pins).getCenter(), {
+            title: label,
+            icon: L.divIcon({
+              className: "city-icon",
+              html: String(pins.length),
+              iconSize: [36, 36],
+            }),
+          }).addTo(markers);
+          marker.bindTooltip(el("b", label)).on("click", () => changeCity(name));
+        }
+        return true;
+      }
+      shown.forEach((k, i) => {
+        const marker = L.marker(coords(k), {
+          title: k.name,
+          icon: L.divIcon({
+            className: "kitchen-icon" + (k === selected ? " chosen" : ""),
+            html: String(i + 1),
+            iconSize: [30, 30],
+          }),
+        }).addTo(markers);
+        marker.bindTooltip(el("b", k.name)).on("click", () => choose(k));
+      });
+      return false;
+    }
+    function render(fit = true) {
+      activeCity = city.value;
       cards.replaceChildren();
       const query = search.value.trim().toLowerCase();
       const shown = kitchens.filter(
@@ -238,6 +297,12 @@ const market = (() => {
           (a, b) =>
             map.distance(coords(a), point) - map.distance(coords(b), point),
         );
+      const grouped = drawMarkers(shown);
+      if (!point) {
+        info.textContent = grouped
+          ? "Choose a city marker to see its kitchens, or use your location."
+          : "Tap the map for drop-off or use your location.";
+      }
       count.textContent =
         shown.length +
         " demo kitchen" +
@@ -248,15 +313,6 @@ const market = (() => {
         cards.append(el("p", "No matches. Try All cities or another dish."));
       shown.forEach((k, i) => {
         const number = i + 1;
-        const marker = L.marker(coords(k), {
-          title: k.name,
-          icon: L.divIcon({
-            className: "kitchen-icon" + (k === selected ? " chosen" : ""),
-            html: String(number),
-            iconSize: [30, 30],
-          }),
-        }).addTo(markers);
-        marker.bindTooltip(el("b", k.name)).on("click", () => choose(k));
         const card = button("", () => choose(k));
         card.className = "kitchen-card";
         card.setAttribute("aria-pressed", String(k === selected));
@@ -295,20 +351,9 @@ const market = (() => {
       const pins = bounds.map(coords);
       if (point && bounds.some((k) => map.distance(coords(k), point) <= 15000))
         pins.push(point);
-      if (fit) map.fitBounds(pins, { padding: [30, 30], maxZoom: 14 });
+      if (fit && pins.length) map.fitBounds(pins, { padding: [30, 30], maxZoom: 14 });
     }
-    city.onchange = () => {
-      if (selected && city.value && selected.city !== city.value) {
-        if (cart.size && !confirm("Clear your cart to change cities?")) {
-          city.value = selected.city;
-          return;
-        }
-        selected = null;
-        cart.clear();
-        drawMenu();
-      }
-      render();
-    };
+    city.onchange = () => changeCity(city.value);
     search.oninput = () => render();
     render();
     let refreshing = false;
@@ -337,6 +382,7 @@ const market = (() => {
           ),
         );
         selected = kitchens.find((k) => k.id === selected?.id);
+        updateCities();
         drawMenu();
         render();
       } finally {

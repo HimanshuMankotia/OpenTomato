@@ -86,6 +86,7 @@
   font-size: 14px;
   margin: 10px 3px 0;
 }
+.city-icon,
 .kitchen-icon,
 .drop-icon {
   display: grid;
@@ -96,6 +97,10 @@
   border: 2px solid #fff;
   font: 700 14px DM;
   box-shadow: 0 2px 9px #41211855;
+}
+.city-icon {
+  background: var(--ink);
+  border: 3px solid #ffcb62;
 }
 .kitchen-icon.chosen {
   background: var(--ink);

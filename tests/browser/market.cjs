@@ -60,6 +60,15 @@ async function run() {
     const city = customer.getByLabel("City", { exact: true });
     const search = customer.getByRole("searchbox");
     await city.waitFor();
+    assert.equal(await city.inputValue(), "");
+    assert.equal(await customer.locator(".kitchen-card").count(), 20);
+    const groups = customer.locator(".market-map .city-icon");
+    await groups.first().waitFor();
+    assert.equal(await groups.count(), 4);
+    await customer.locator('.city-icon[title^="Delhi"]').click();
+    assert.equal(await city.inputValue(), "Delhi");
+    assert.equal(await customer.locator(".market-map .kitchen-icon").count(), 5);
+    await city.selectOption("");
     if (process.env.MARKET_CAPTURE)
       await customer.screenshot({ path: ".local/customer-catalog.png" });
     for (const name of ["Mumbai", "Delhi", "Hyderabad", "Bengaluru"]) {
@@ -77,6 +86,10 @@ async function run() {
     assert.equal(await customer.locator(".kitchen-card").count(), 1);
     await customer.locator(".kitchen-icon").click();
     await customer.getByRole("button", { name: "Add Ghee podi dosa" }).click();
+    customer.once("dialog", (dialog) => dialog.dismiss());
+    await city.selectOption("Mumbai");
+    assert.equal(await city.inputValue(), "Bengaluru");
+    assert.equal(await customer.locator(".basket .primary").count(), 1);
     await customer.getByRole("button", { name: "Use my location" }).click();
     console.log(
       "20 kitchens across four cities and customer map search passed",

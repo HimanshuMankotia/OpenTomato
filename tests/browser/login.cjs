@@ -99,6 +99,14 @@ async function verifyGuest(browser, base) {
   const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
   try {
     await page.goto(base);
+    for (const width of [320, 390, 1366]) {
+      await page.setViewportSize({ width, height: 840 });
+      assert.ok(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        "Homepage overflows at " + width,
+      );
+    }
+    await page.setViewportSize({ width: 390, height: 840 });
     assert.equal(
       await page.getByRole("link", { name: "Open API docs" }).getAttribute("href"),
       "/docs",
@@ -107,6 +115,8 @@ async function verifyGuest(browser, base) {
     assert.equal(await page.getByRole("link", { name: "Operations" }).count(), 0);
     await page.getByRole("link", { name: "Open judge demo" }).click();
     await page.waitForURL("**/login.html");
+    assert.equal(await page.getByLabel("Sign in as").inputValue(), "admin");
+    await page.locator(".signin > #fill-demo").waitFor();
     await page
       .getByRole("button", { name: "Use judge demo credentials" })
       .click();

@@ -20,28 +20,38 @@
     <script defer src="/app.js"></script>
   </head>
   <body>
-    <main class="wrap public-home" aria-labelledby="public-title">
-      <a class="brand" href="/"><img src="/tomato.svg" alt="" />OpenTomato</a>
-      <section class="public-intro">
-        <h1 id="public-title">From kitchen to doorstep</h1>
-        <p>Browse dishes from 20 kitchens across Bengaluru, Mumbai, Delhi and Hyderabad. Sign in as a customer to view menus and check out.</p>
-        <div class="actions">
-          <a class="btn primary" href="/login.html?browse=menus">Browse Menus</a>
-          <a class="btn" href="/login.html">Sign in</a>
+    <main class="public-home" aria-labelledby="public-title">
+      <div class="wrap public-mast">
+        <a class="brand" href="/"><img src="/tomato.svg" alt="" />OpenTomato</a>
+        <a class="btn" href="/login.html">Sign in</a>
+      </div>
+      <section class="hero">
+        <div class="wrap billboard">
+          <div class="intro">
+            <h1 id="public-title">From kitchen<br />to <em>doorstep.</em></h1>
+            <p>Search dishes from 20 kitchens in Bengaluru, Mumbai, Delhi and Hyderabad. Sign in as a customer to order and track your delivery.</p>
+            <div class="actions">
+              <a class="btn primary" href="/login.html?browse=menus">Browse Menus</a>
+              <a class="btn live-link" href="/live.html">Open judge demo</a>
+            </div>
+          </div>
+          <div class="menu-art" aria-hidden="true">
+            <span></span><span></span><span></span>
+          </div>
         </div>
       </section>
-      <section class="public-evaluation" aria-labelledby="evaluation-title">
+      <section class="wrap public-evaluation" aria-labelledby="evaluation-title">
         <h2 id="evaluation-title">Evaluate OpenTomato</h2>
         <div class="evaluation-paths">
           <article>
             <h3>Automated evaluation</h3>
-            <p>Use <code>POST /api/eval/actors</code> to create an isolated fleet. Use the returned bearer tokens to run the order and delivery flow.</p>
+            <p>Call <code>POST /api/eval/actors</code> to create an isolated fleet. Use the returned bearer tokens to place orders and test dispatch.</p>
             <a class="btn" href="/docs">Open API docs</a>
           </article>
           <article>
             <h3>Browser walkthrough</h3>
-            <p>Use the public judge demo credentials on the sign-in page to try delivery, offer expiry, rider capacity and batching.</p>
-            <a class="btn" href="/live.html">Open judge demo</a>
+            <p>Choose “Use judge demo credentials” and sign in. Try a delivery, let an offer expire, fill both rider slots or batch two orders.</p>
+            <a class="btn" href="/live.html">Start walkthrough</a>
           </article>
         </div>
       </section>

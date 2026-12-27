@@ -8,21 +8,57 @@
 .locked[data-public-home] .public-home {
   display: block;
   visibility: visible;
-  padding-block: clamp(24px, 6vw, 72px);
 }
-.public-intro {
-  padding-block: clamp(28px, 6vw, 70px);
-}
-.public-intro h1 {
-  font-size: clamp(40px, 8vw, 88px);
-  line-height: 1.03;
-  margin-block: 0 16px;
-}
-.public-intro p {
-  max-width: 58ch;
-}
-.public-intro .actions {
+.public-mast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
+  gap: 10px;
+  padding-block: 14px;
+}
+.public-mast .btn {
+  min-height: 42px;
+  padding: 8px 16px;
+  border-radius: 24px;
+}
+.menu-art {
+  position: relative;
+  width: min(100%, 540px);
+  justify-self: end;
+  aspect-ratio: 1.44;
+}
+.menu-art span {
+  position: absolute;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: clamp(4px, 0.6vw, 9px) solid var(--paper);
+  box-shadow: 0 12px 22px #542e1429;
+  background: url(/menu.jpg) 0 0 / 400% 400%;
+}
+.menu-art span:first-child {
+  width: 62%;
+  left: 3%;
+  top: 4%;
+  transform: rotate(-12deg);
+}
+.menu-art span:nth-child(2) {
+  width: 42%;
+  right: 0;
+  background-position: 33.333% 0;
+}
+.menu-art span:last-child {
+  width: 34%;
+  bottom: 0;
+  right: 13%;
+  background-position: 100% 0;
+  transform: rotate(12deg);
+}
+.public-evaluation {
+  padding-block: clamp(26px, 3.5vw, 52px);
+}
+.public-evaluation h2 {
+  margin-bottom: 18px;
 }
 .evaluation-paths {
   display: grid;
@@ -30,6 +66,10 @@
   gap: 16px;
 }
 .evaluation-paths article {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  justify-items: start;
+  gap: 14px;
   padding: clamp(18px, 4vw, 32px);
   border: 1px solid var(--line);
   border-radius: 20px;
@@ -37,6 +77,19 @@
 }
 .evaluation-paths code {
   overflow-wrap: anywhere;
+}
+@media (max-width: 740px) {
+  .menu-art {
+    width: min(56vw, 210px);
+    margin-bottom: 10px;
+  }
+  .public-home .hero .actions {
+    gap: 10px;
+  }
+  .public-home .hero .btn {
+    font-size: 14px;
+    padding-inline: 12px;
+  }
 }
 .guest-login {
   border-top: 1px solid var(--line);
@@ -93,6 +146,15 @@
 .signin h1 {
   font-size: 46px;
   margin: 24px 0 8px;
+}
+.signin > #fill-demo {
+  margin-top: 16px;
+  width: 100%;
+  background: var(--ink);
+  color: var(--paper);
+}
+.signin > #fill-demo:hover {
+  background: #285344;
 }
 .account-form {
   display: grid;

@@ -5,8 +5,8 @@
 ## Start here
 
 - **Automated evaluation.** Open the API docs and use `POST /api/eval/actors` to provision an isolated fleet. Use the returned bearer tokens and the signed payment request to run the delivery lifecycle. [API docs](https://opentomato.vercel.app/docs) · [Evaluator request examples](#evaluation-api-access)
-- **Browser walkthrough.** Open the judge demo, choose **Use judge demo credentials**, and sign in. The console offers delivery, offer expiry, capacity and batching scenarios. [Public judge demo](https://opentomato.vercel.app/live.html)
-- **Customer menus.** Choose **Browse Menus** and sign in with a privately shared customer account. Search menus from 20 kitchens in Bengaluru, Mumbai, Delhi and Hyderabad. Checkout requires customer sign-in. [Browse Menus](https://opentomato.vercel.app/login.html?browse=menus)
+- **Browser walkthrough.** Choose **Open judge demo** on the homepage. The sign-in page selects Admin. Choose **Use judge demo credentials**, then **Sign in** to run delivery, offer expiry, capacity and batching scenarios. The public demo account can only access the evaluation console. [Public judge demo](https://opentomato.vercel.app/live.html)
+- **Customer menus.** Choose **Browse Menus** and sign in with a privately shared customer account. The catalog opens on **All cities**. Search across all 20 kitchens or choose a city marker to see individual pickup pins. Checkout requires customer sign-in. [Browse Menus](https://opentomato.vercel.app/login.html?browse=menus)
 
 OpenTomato dispatches paid food orders to nearby riders. Every active offer reserves a real capacity slot in PostgreSQL. Customers see order changes, rider fixes and an estimated arrival time over Server-Sent Events.
 
@@ -255,6 +255,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 27, 2026 | Codex verified session rotation, revocation and public demo restrictions, tied role actions to the newly created order and tested all four hosted demos including a batch retry. | [Browser results](docs/TEST_RESULTS.md#december-27-browser-checks) |
 | Dec 27, 2026 | Codex implemented the 20-kitchen marketplace, generated illustrative food images, built the private dashboard and tested the role handoffs. | [Role checks](tests/browser/market.cjs) and [checkout tests](tests/test_market.py) |
 | Dec 27, 2026 | Codex reduced paid acceptance SQL calls, added timing controls, scoped parked searches by pickup distance, validated pins, recovered delivered claims and refined local intent selection. | [Focused checks and limitations](docs/TEST_RESULTS.md#december-27-evaluator-review-fixes) |
+| Dec 27, 2026 | Codex built the public homepage, clarified evaluator and customer sign-in paths, and added city grouping to the kitchen map. | [Entry points](public/index.html) and [marketplace](public/market.js) |
 
 `AI_MODEL=local` combines language rules with a small multilingual Naive Bayes classifier for English, Hindi and Hinglish questions. Replies use English templates and authenticated order data. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. Unconfirmed delay causes return UNKNOWN. Local mode makes no external AI calls. To reproduce the 100-question support check, run `uv run python -m scripts.check_support --url http://127.0.0.1:8000 --lat 12.971 --lng 77.594` against an evaluation deployment with a running database. Repeat with `--holdout` for the separate 45-question set. Each run creates isolated test orders.
 

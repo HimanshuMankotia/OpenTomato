@@ -60,16 +60,38 @@ async function authorization() {
 async function start() {
   const form = document.getElementById("signin");
   if (form) {
-    if (new URLSearchParams(location.search).get("browse") === "menus") {
-      form.role.value = "customer";
-      document.getElementById("signin-description").textContent =
-        "Sign in with your customer account to browse menus from 20 kitchens.";
-    }
-    document.getElementById("fill-demo").onclick = () => {
+    const browse = new URLSearchParams(location.search).get("browse") === "menus";
+    if (browse) sessionStorage.removeItem("admin-return");
+    const pending = sessionStorage.getItem("admin-return");
+    const walkthrough = pending === "/live.html";
+    const description = document.getElementById("signin-description");
+    const defaultDescription = description.textContent;
+    const demo = document.getElementById("fill-demo");
+    const updateDescription = () => {
+      if (walkthrough && form.role.value === "admin") {
+        description.textContent =
+          "Use the judge demo credentials, then sign in to open the four live scenarios.";
+      } else if (browse && form.role.value === "customer") {
+        description.textContent =
+          "Sign in with your customer account to search kitchens and dishes across all cities.";
+      } else {
+        description.textContent = defaultDescription;
+      }
+    };
+    if (walkthrough) {
       form.role.value = "admin";
+      form.before(demo);
+    } else if (browse) {
+      form.role.value = "customer";
+    }
+    updateDescription();
+    form.role.addEventListener("change", updateDescription);
+    demo.onclick = () => {
+      form.role.value = "admin";
+      updateDescription();
       form.email.value = "judge@opentomato.demo";
       form.password.value = "OpenTomato-Guest-Demo";
-      form.email.focus();
+      form.querySelector('button[type="submit"]').focus();
     };
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -84,7 +106,6 @@ async function start() {
           role: form.role.value,
         });
         let target = destination(result.role);
-        const pending = sessionStorage.getItem("admin-return");
         sessionStorage.removeItem("admin-return");
         if (
           adminMode(result.role) &&
@@ -120,6 +141,7 @@ async function start() {
     location.replace(destination(user.role));
     return;
   }
+  document.querySelector(".public-home")?.remove();
   document.documentElement.classList.remove("locked");
   if (role !== "member") {
     if (
