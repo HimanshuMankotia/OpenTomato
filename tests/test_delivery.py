@@ -29,7 +29,8 @@ near = {"lat": 12.971, "lng": 77.594}
 
 @pytest.fixture
 def api():
-    with TestClient(app) as client:
+    # Keep production quotas active without making unrelated tests share one IP.
+    with TestClient(app, client=("eval-test-" + uuid4().hex, 50000)) as client:
         yield client
 
 
@@ -43,10 +44,12 @@ def race(fn, n=24):
 
 
 def setup(api, capacity=2, n=2):
-    a = api.post(
+    response = api.post(
         "/api/eval/actors",
         json={"riders": n, "restaurants": 1, "customers": 2, "near": near, "rider_capacity": capacity},
-    ).json()
+    )
+    assert response.status_code == 200, response.text
+    a = response.json()
     return a["customers"][0], a["restaurants"][0], a["riders"], a["customers"][1]
 
 
