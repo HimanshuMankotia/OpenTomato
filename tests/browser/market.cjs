@@ -31,8 +31,17 @@ async function run() {
     });
     const [, email, password] = row ? row.split(" | ") : [];
     const login = row ? { email, password } : judge(role);
-    await page.goto(base + "/login.html", { waitUntil: "domcontentloaded" });
-    await page.selectOption('[name="role"]', role);
+    if (role === "customer") {
+      await page.goto(base);
+      assert.equal((await page.request.get(base + "/api/market/kitchens")).status(), 401);
+      assert.equal((await page.request.post(base + "/api/orders", { data: {} })).status(), 401);
+      await page.getByRole("link", { name: "Browse Menus" }).click();
+      await page.waitForURL("**/login.html?browse=menus");
+      assert.equal(await page.locator('[name="role"]').inputValue(), "customer");
+    } else {
+      await page.goto(base + "/login.html", { waitUntil: "domcontentloaded" });
+      await page.selectOption('[name="role"]', role);
+    }
     await page.getByLabel("Email").fill(login.email);
     await page.getByLabel("Password").fill(login.password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();

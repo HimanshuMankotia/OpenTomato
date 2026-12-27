@@ -1,6 +1,43 @@
 .locked body {
   visibility: hidden;
 }
+.public-home,
+.locked[data-public-home] body > :not(.public-home) {
+  display: none;
+}
+.locked[data-public-home] .public-home {
+  display: block;
+  visibility: visible;
+  padding-block: clamp(24px, 6vw, 72px);
+}
+.public-intro {
+  padding-block: clamp(28px, 6vw, 70px);
+}
+.public-intro h1 {
+  font-size: clamp(40px, 8vw, 88px);
+  line-height: 1.03;
+  margin-block: 0 16px;
+}
+.public-intro p {
+  max-width: 58ch;
+}
+.public-intro .actions {
+  flex-wrap: wrap;
+}
+.evaluation-paths {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 16px;
+}
+.evaluation-paths article {
+  padding: clamp(18px, 4vw, 32px);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: #fffefa;
+}
+.evaluation-paths code {
+  overflow-wrap: anywhere;
+}
 .guest-login {
   border-top: 1px solid var(--line);
   padding-top: 18px;

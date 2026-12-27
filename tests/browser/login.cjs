@@ -99,11 +99,21 @@ async function verifyGuest(browser, base) {
   const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
   try {
     await page.goto(base);
+    assert.equal(
+      await page.getByRole("link", { name: "Open API docs" }).getAttribute("href"),
+      "/docs",
+    );
+    assert.ok(await page.getByRole("link", { name: "Browse Menus" }).isVisible());
+    assert.equal(await page.getByRole("link", { name: "Operations" }).count(), 0);
+    await page.getByRole("link", { name: "Open judge demo" }).click();
     await page.waitForURL("**/login.html");
     await page
       .getByRole("button", { name: "Use judge demo credentials" })
       .click();
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.waitForURL("**/live.html");
+    await page.locator('[data-mode="delivery"]').waitFor();
+    await page.goto(base);
     await page.locator("#live-demo").waitFor();
     const cookie = async () => {
       const cookies = await page.context().cookies(base + "/api/account/refresh");

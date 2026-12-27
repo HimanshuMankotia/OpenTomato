@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="locked" data-require="admin">
+<html lang="en" class="locked" data-require="admin" data-public-home>
   <head>
     <link rel="stylesheet" href="/account.css">
     <script defer src="/account.js"></script>
@@ -20,6 +20,32 @@
     <script defer src="/app.js"></script>
   </head>
   <body>
+    <main class="wrap public-home" aria-labelledby="public-title">
+      <a class="brand" href="/"><img src="/tomato.svg" alt="" />OpenTomato</a>
+      <section class="public-intro">
+        <h1 id="public-title">From kitchen to doorstep</h1>
+        <p>Browse dishes from 20 kitchens across Bengaluru, Mumbai, Delhi and Hyderabad. Sign in as a customer to view menus and check out.</p>
+        <div class="actions">
+          <a class="btn primary" href="/login.html?browse=menus">Browse Menus</a>
+          <a class="btn" href="/login.html">Sign in</a>
+        </div>
+      </section>
+      <section class="public-evaluation" aria-labelledby="evaluation-title">
+        <h2 id="evaluation-title">Evaluate OpenTomato</h2>
+        <div class="evaluation-paths">
+          <article>
+            <h3>Automated evaluation</h3>
+            <p>Use <code>POST /api/eval/actors</code> to create an isolated fleet. Use the returned bearer tokens to run the order and delivery flow.</p>
+            <a class="btn" href="/docs">Open API docs</a>
+          </article>
+          <article>
+            <h3>Browser walkthrough</h3>
+            <p>Use the public judge demo credentials on the sign-in page to try delivery, offer expiry, rider capacity and batching.</p>
+            <a class="btn" href="/live.html">Open judge demo</a>
+          </article>
+        </div>
+      </section>
+    </main>
     <header>
       <div class="wrap bar">
         <a class="brand" href="#home"
@@ -71,6 +97,7 @@
               <a class="btn primary" href="#new"
                 >New delivery<i data-lucide="arrow-right"></i
               ></a>
+              <a class="btn" href="/login.html?browse=menus">Browse Menus</a>
               <button class="btn" id="guide" aria-haspopup="dialog">
                 <svg
                   width="19"

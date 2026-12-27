@@ -60,6 +60,11 @@ async function authorization() {
 async function start() {
   const form = document.getElementById("signin");
   if (form) {
+    if (new URLSearchParams(location.search).get("browse") === "menus") {
+      form.role.value = "customer";
+      document.getElementById("signin-description").textContent =
+        "Sign in with your customer account to browse menus from 20 kitchens.";
+    }
     document.getElementById("fill-demo").onclick = () => {
       form.role.value = "admin";
       form.email.value = "judge@opentomato.demo";
@@ -101,6 +106,7 @@ async function start() {
   try {
     user = await refresh();
   } catch {
+    if (document.documentElement.hasAttribute("data-public-home")) return;
     if (role !== "member")
       sessionStorage.setItem("admin-return", location.pathname);
     location.replace("/login.html");

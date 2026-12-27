@@ -2,6 +2,12 @@
 
 [Live application](https://opentomato.vercel.app) · [Interactive API docs](https://opentomato.vercel.app/docs) · [OpenAPI JSON](https://opentomato.vercel.app/openapi.json) · [Architecture](ARCHITECTURE.md) · [Test results](docs/TEST_RESULTS.md)
 
+## Start here
+
+- **Automated evaluation.** Open the API docs and use `POST /api/eval/actors` to provision an isolated fleet. Use the returned bearer tokens and the signed payment request to run the delivery lifecycle. [API docs](https://opentomato.vercel.app/docs) · [Evaluator request examples](#evaluation-api-access)
+- **Browser walkthrough.** Open the judge demo, choose **Use judge demo credentials**, and sign in. The console offers delivery, offer expiry, capacity and batching scenarios. [Public judge demo](https://opentomato.vercel.app/live.html)
+- **Customer menus.** Choose **Browse Menus** and sign in with a privately shared customer account. Search menus from 20 kitchens in Bengaluru, Mumbai, Delhi and Hyderabad. Checkout requires customer sign-in. [Browse Menus](https://opentomato.vercel.app/login.html?browse=menus)
+
 OpenTomato dispatches paid food orders to nearby riders. Every active offer reserves a real capacity slot in PostgreSQL. Customers see order changes, rider fixes and an estimated arrival time over Server-Sent Events.
 
 [Open the live dispatch lab](https://opentomato.vercel.app/live.html) · [Watch the manual delivery flow](#try-a-delivery) · [Compare dispatch policies](https://opentomato.vercel.app/compare.html)
