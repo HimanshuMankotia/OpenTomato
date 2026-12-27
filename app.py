@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from scripts.migrate import migration_files
-from tomato import accounts, dispatch, orders, support, tracking
+from tomato import accounts, dispatch, market, orders, support, tracking
 from tomato.core import EVAL, HOSTED, Error, auth, client_ip, db, require
 from tomato.limits import limit, optional_work
 from tomato.models import (
@@ -44,6 +44,7 @@ Sign the original webhook bytes with HMAC-SHA256 over timestamp + '.' + body. Se
 log = logging.getLogger("tomato")
 required_migrations = frozenset(file.name for file in migration_files())
 app.include_router(accounts.router)
+app.include_router(market.router)
 
 
 def failure(req, status, code, message):

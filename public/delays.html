@@ -3,10 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Delivery delays · OpenTomato</title>
+    <title>Operations dashboard · OpenTomato</title>
     <link rel="icon" href="/tomato.svg" />
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/account.css" />
+    <link rel="stylesheet" href="/lib/leaflet.css" />
+    <link rel="stylesheet" href="/market.css" />
+    <script defer src="/lib/leaflet.js"></script>
+    <script defer src="/market.js"></script>
     <script defer src="/account.js"></script>
     <script defer src="/delays.js"></script>
   </head>
@@ -18,7 +22,31 @@
       </div>
     </header>
     <main class="wrap account-area">
-      <h1>Delivery delays</h1>
+      <h1>Operations dashboard</h1>
+      <div class="market-tools">
+        <select aria-label="Order scope" id="scope">
+          <option value="market">Marketplace orders</option>
+          <option value="all">All orders including evaluations</option>
+        </select>
+        <button class="btn" id="sync-ops">Refresh dashboard</button>
+      </div>
+      <p id="ops-message" role="status"></p>
+      <div id="counts"></div>
+      <div class="shop-grid">
+        <div>
+          <div class="pager">
+            <button class="btn" id="prev">Previous</button
+            ><span id="page"></span
+            ><button class="btn" id="next-page">Next</button>
+          </div>
+          <div id="activity"></div>
+        </div>
+        <div class="shop-side">
+          <div class="market-map" id="ops-map" hidden></div>
+          <div id="event-view"></div>
+        </div>
+      </div>
+      <h2>Delivery delays</h2>
       <p>Current open orders and delay reasons from the operations API.</p>
       <section>
         <button class="btn" id="reload">Refresh</button>

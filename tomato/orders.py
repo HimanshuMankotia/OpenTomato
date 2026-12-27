@@ -43,13 +43,25 @@ def actors(c, body):
 
 
 def create(u, b, key):
+    if u.browser:
+        from .core import db
+        from .market import check_cart
+
+        u.check("customer")
+        with db() as c:
+            check_cart(c, u, b, key)
+            return insert_order(u, b, key, lambda sql, *args: one(c, sql, *args))
+    return insert_order(u, b, key, standalone)
+
+
+def insert_order(u, b, key, query):
     correct_customer = b.customer_id in (None, u.id)
     payload = b.model_dump(mode="json")
     fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     # Use one statement for the pickup lookup, insertion and initial event.
     # ON CONFLICT can see an uncommitted rival invisible to this statement's
     # snapshot. A losing writer reads the committed fingerprint separately.
-    row = standalone(
+    row = query(
         "WITH budget AS ("
         + BUDGET_SQL
         + """), shop AS MATERIALIZED (
@@ -88,7 +100,7 @@ def create(u, b, key):
     require(row["found"], 404, "RESTAURANT_NOT_FOUND", "Restaurant not found in this fleet.")
     if row["id"] is not None:
         return row, True
-    orig = standalone(
+    orig = query(
         "SELECT id,fingerprint FROM orders WHERE customer_id=%s AND idempotency_key=%s", u.id, key
     )
     require(

@@ -33,6 +33,23 @@ The public judge console drives the real API with isolated evaluation actors. Fo
 
 To run sign-in locally, use `uv run python -m scripts.create_web_accounts PRIVATE_DIRECTORY`. Keep both files outside Git and share only the desired login privately. Set `WEB_ACCOUNTS` to the contents of the generated account manifest. Vercel stores it as a sensitive production environment variable. The browser regression scripts also need `OPENTOMATO_JUDGE_LOGINS` pointed at the private login file. Use a separate account manifest for local testing.
 
+## Order from a demo kitchen
+
+The [marketplace](https://opentomato.vercel.app/workspace.html) uses the private role accounts. Use separate devices or browser profiles for simultaneous logins. The public judge console offers the four self-contained scenarios.
+
+1. **Customer** • Choose Bengaluru, Delhi, Hyderabad or Mumbai, or search all 20 kitchens. Each city starts with five fictional businesses. Their menus, availability and pickup pins live in PostgreSQL. Search for a dish, select a pin or card and choose quantities. Tap the map for delivery or allow GPS. The demo serves a 15 km straight-line area per kitchen. Place the order and confirm the test payment under My deliveries.
+2. **Restaurant** • Use that kitchen's login to see the paid ticket and the quantities. Accept it and mark it ready. Manage menu & availability controls dishes, whole-rupee prices and closure. Edit pickup pin sets the marker for future orders.
+3. **Rider** • Share GPS near the kitchen with the tab visible. For a controlled test, Send a single position accepts coordinates and expires after 60 seconds. The in-app offer shows an expiry countdown and simulated pay. Accept within the server's 30-second window. Directions open Google Maps using the device's location. Confirm pickup to switch to the drop-off, then confirm delivery.
+4. **Admin** • Open Operations for a paginated dashboard, order history, payments, assignments, current rider positions, event times and delays. Switch from marketplace orders to all fleets to include evaluator traffic. The public judge account has no dashboard access.
+
+The catalog refreshes every 20 seconds. Visible rider inboxes check every 2.5 seconds. Customer, restaurant and dashboard views check every six seconds. Live customer tracking uses SSE. Rider alerts are in-page while the workspace is open. The simulated payout is ₹25 plus ₹8 per estimated kilometre from offer to pickup and pickup to destination, rounded to rupees, plus ₹15 for surge. Distances are straight-line estimates. The images are AI-generated illustrations of the food. Payments and payouts are simulations.
+
+### Provision the catalog locally
+
+After creating the base web accounts, run `uv run python -m scripts.kitchens PRIVATE_DIRECTORY/market` once in a new private directory outside Git. Set `KITCHENS_1` and `KITCHENS_2` to the contents of the two matching generated files in the same environment as `WEB_ACCOUNTS`. Keep the private `kitchens.txt` login list outside the repository. Run `uv run python -m scripts.migrate` and restart the app. Keep the same manifests on redeploy so IDs and edits persist. Existing custom test checkout is available separately when a legacy kitchen has saved a pickup point.
+
+Use `GET /api/market/kitchens` for customer and restaurant catalogs, `POST /api/market/menu` for the signed-in kitchen, `GET /api/market/inbox` for role-specific tickets and offers, and `GET /api/market/monitor` for admin. Checkout uses the documented order endpoint with priced items and an idempotency key. To exercise five independent browser contexts on a fresh test catalog, set `OPENTOMATO_JUDGE_LOGINS` and `KITCHEN_LOGINS` to the respective private text file paths. Run `node tests/browser/market.cjs http://127.0.0.1:8000` after installing the browser dependencies. This creates a paid test order and simulates geolocation.
+
 ## Run a live demo
 
 Sign in as admin and choose **Run live demo** on the homepage for one automated delivery. Visit the [lab](https://opentomato.vercel.app/live.html) directly to preview a scenario, change the pickup and press **Run demo**. Keep the page open. The lab runs on simulated positions and test payments. Expand **Engineering View** to inspect response codes, time to headers, queue decisions, SSE updates and checks against the final order history.
@@ -228,6 +245,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 25, 2026 | Codex added email/password sign-in, assigned role workspaces, private reviewer credentials and access-control regressions. | [Browser access tests](tests/browser/login.cjs) and [API access tests](tests/test_accounts.py) |
 | Dec 25, 2026 | Codex added the public judge demo, rotating browser tokens, regular-role live GPS and SSE tracking, and the private admin delay dashboard. | [Session and reuse tests](tests/test_accounts.py) and [role workflow tests](tests/browser/role-flow.cjs) |
 | Dec 27, 2026 | Codex verified session rotation, revocation and public demo restrictions, tied role actions to the newly created order and tested all four hosted demos including a batch retry. | [Browser results](docs/TEST_RESULTS.md#december-27-browser-checks) |
+| Dec 27, 2026 | Codex implemented the 20-kitchen marketplace, generated illustrative food images, built the private dashboard and tested the role handoffs. | [Role checks](tests/browser/market.cjs) and [checkout tests](tests/test_market.py) |
 
 `AI_MODEL=local` uses a small multilingual Naive Bayes classifier for English, Hindi and Hinglish questions. Replies use English templates and authenticated order data. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. Unconfirmed delay causes return UNKNOWN. Local mode makes no external AI calls. To reproduce the 100-question support check, run `uv run python -m scripts.check_support --url http://127.0.0.1:8000 --lat 12.971 --lng 77.594` against an evaluation deployment with a running database. This creates isolated test orders.
 

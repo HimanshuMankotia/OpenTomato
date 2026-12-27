@@ -35,7 +35,13 @@ def digest(password, salt):
 
 
 def config():
-    return json.loads(os.getenv("WEB_ACCOUNTS", "{}"))
+    settings = json.loads(os.getenv("WEB_ACCOUNTS", "{}"))
+    for part in ("KITCHENS_1", "KITCHENS_2"):
+        for index, uid, email, salt, hashed in json.loads(os.getenv(part) or "[]"):
+            settings["users"][email] = dict(
+                id=uid, role="restaurant", sample=index, salt=salt, hash=hashed
+            )
+    return settings
 
 
 def find_account(settings, email):
@@ -115,6 +121,8 @@ def issue(res, actor, settings, family, refresh, expires):
 
 def provision(c, settings):
     for actor in sorted(settings["users"].values(), key=lambda account: account["id"]):
+        if "sample" in actor:
+            continue
         capacity = 2 if actor["role"] == "rider" else None
         c.execute(
             """INSERT INTO actors(id,fleet,role,capacity) VALUES(%s,%s,%s,%s)
@@ -216,7 +224,7 @@ def restaurants(context=Depends(session)):
     with db() as c:
         return {
             "restaurants": c.execute(
-                "SELECT id,lat,lng FROM actors WHERE fleet=%s AND role='restaurant' AND lat IS NOT NULL ORDER BY id",
+                "SELECT id,lat,lng, EXISTS(SELECT 1 FROM kitchens WHERE kitchens.id=actors.id) AS market FROM actors WHERE fleet=%s AND role='restaurant' AND lat IS NOT NULL ORDER BY id",
                 (settings["fleet"],),
             ).fetchall()
         }

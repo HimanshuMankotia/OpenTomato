@@ -83,6 +83,7 @@ FastAPI provides schema validation, OpenAPI and HTTP streaming in one runtime. P
 
 ```mermaid
 erDiagram
+    ACTORS ||--o| KITCHENS : operates
     ACTORS ||--o| LOCATIONS : pings
     ACTORS ||--o{ SLOTS : capacity
     ACTORS ||--o{ ORDERS : owns
@@ -98,6 +99,7 @@ erDiagram
 | Relation | State and constraints |
 | --- | --- |
 | actors | UUID identity, isolated fleet, role, optional restaurant or customer coordinates, rider capacity |
+| kitchens | One editable catalog per restaurant actor. Menu JSON, city and locality, photo index, availability and optimistic revision. Pickup remains on the actor. |
 | locations | Rider primary key, last server receipt, capture time, latest coordinates, smoothed speed, GiST index over earth coordinates |
 | slots | Composite key of rider and slot number, populated once when a rider is created |
 | orders | Owner IDs, immutable pickup and destination, prices, status, payment flag and timestamps. Unique customer plus idempotency key |
@@ -172,6 +174,14 @@ The private account manifest links email addresses to scrypt password hashes, ro
 Browser access tokens expire after ten minutes and live in memory. A seven-day refresh cookie is HttpOnly, SameSite Strict, and Secure on Vercel. PostgreSQL stores its digest and session family. Refresh locks the family row, spends the old digest and creates its successor in one transaction. Reuse of a spent digest revokes the family. Browser bearer tokens carry the family ID, so logout and reuse revoke subsequent bearer requests immediately. An already open tracking stream can continue until its connection closes. Browser Web Locks serialize refreshes across same-origin tabs. The grader's existing bearer tokens continue to use their original issuance and validation path.
 
 The browser redirects from the verified role. The public judge and private admin can run isolated scenario fleets. Only private admin can read the live operations delay feed. Customer tracking opens the same authorized SSE endpoint as the evaluator. Rider live location requests a fresh device fix on a five-second loop while the rider tab is visible. Leaving the page stops new pings. The manual one-shot position option remains available.
+
+## Marketplace handoff
+
+The production migration runner seeds configured kitchen actors and menus once. Existing IDs preserve edits. Each account has a separate salted password hash. The browser session supplies the role, actor ID and fleet. A restaurant reads its own paid tickets and updates its own versioned menu. The public judge account can operate isolated evaluation scenarios. Only the private admin can request the cross-fleet monitor.
+
+For kitchen checkout, [market.py](tomato/market.py) locks the current menu and pickup for shared reading until [orders.py](tomato/orders.py) commits the price snapshot and PLACED event. It rejects stale prices and closed kitchens. An exact idempotency retry checks the original fingerprint even after a menu edit. Menu validation takes linear time in menu size plus cart size. Storing a small menu together keeps the revision check atomic. A larger catalog would warrant normalized dish IDs and indexed text search.
+
+The rider inbox computes the illustrative quote using recorded offer distance, order coordinates and the surge flag. It withholds the customer coordinates on pending offers. The navigation destination advances after pickup. The dashboard reads events and current location for a page of 40 orders. Visible pages use bounded polling, which trades a few seconds of freshness for simpler reconnects. The existing customer tracking channel continues to stream individual order changes.
 
 ## Live dispatch lab
 

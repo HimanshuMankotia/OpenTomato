@@ -73,6 +73,7 @@
       );
       form.lat.value = position.coords.latitude;
       form.lng.value = position.coords.longitude;
+      form.dispatchEvent(new Event("change"));
     });
     form.insertBefore(locate, form.querySelector('[type="submit"]'));
   }
@@ -83,16 +84,117 @@
       question: text,
     });
     notice.textContent = reply.answer;
+    notice.scrollIntoView({ block: "center" });
   }
 
+  const { el, money } = market;
+  const actions = $("actions");
+  const locate = async () => {
+    const position = await new Promise((resolve, reject) =>
+      navigator.geolocation.getCurrentPosition(resolve, reject, {
+        timeout: 10000,
+      }),
+    );
+    return [position.coords.latitude, position.coords.longitude];
+  };
+  const common = { actions, button, notice, api, refresh, form, locate };
+  function navigation(order) {
+    const pickup = order.status === "READY";
+    const to = pickup
+      ? [order.pickup_lat, order.pickup_lng]
+      : [order.lat, order.lng];
+    const link = el(
+      "a",
+      pickup ? "Navigate to pickup" : "Navigate to drop-off",
+      "btn primary",
+    );
+    const url = new URL("https://www.google.com/maps/dir/");
+    url.search = new URLSearchParams({
+      api: 1,
+      destination: to.join(","),
+      travelmode: "driving",
+      dir_action: "navigate",
+    });
+    link.href = url.href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  }
+  let sequence = 0,
+    lastView,
+    lastOffer;
   async function refresh() {
+    const request = ++sequence;
+    const data = await api("market/inbox");
+    if (request !== sequence) return;
+    $("sync").textContent = "Updated " + new Date().toLocaleTimeString();
+    const signature = JSON.stringify([
+      data.orders,
+      data.offers.map((o) => o.offer_id),
+    ]);
+    if (lastView === signature) return;
+    lastView = signature;
     const list = $("deliveries");
     const sections = [];
     if (role === "rider") {
-      const data = await api("riders/" + user.id + "/offers");
+      const alert = $("offer-alert");
+      alert.hidden = !data.offers.length;
+      alert.replaceChildren();
       for (const offer of data.offers) {
         const item = document.createElement("section");
-        item.textContent = "New offer " + offer.order_id.slice(0, 8);
+        item.className = "offer";
+        const remaining = el("strong");
+        const deadline = performance.now() + Number(offer.seconds_left) * 1000;
+        const place = offer.name || "Pickup";
+        const prompt = el(
+          "p",
+          place + " · " + money(offer.quote.rupees) + " simulated payout",
+        );
+        const view = button("View offer", () =>
+          item.scrollIntoView({ block: "center" }),
+        );
+        alert.append(prompt, view);
+        if (
+          lastOffer !== offer.offer_id &&
+          navigator.userActivation?.hasBeenActive
+        )
+          navigator.vibrate?.(150);
+        lastOffer = offer.offer_id;
+        item.append(
+          el("h3", "New offer " + offer.order_id.slice(0, 8)),
+          el(
+            "p",
+            place +
+              " · " +
+              (offer.area || [offer.pickup_lat, offer.pickup_lng].join(", ")),
+          ),
+          el(
+            "p",
+            Math.round(offer.distance_m) +
+              " m to pickup · " +
+              offer.quote.km +
+              " km total estimate",
+          ),
+          el(
+            "b",
+            money(offer.quote.rupees) +
+              " simulated payout" +
+              (offer.surge ? " · Surge included" : ""),
+          ),
+          remaining,
+        );
+        function tick() {
+          const seconds = Math.max(
+            0,
+            Math.ceil((deadline - performance.now()) / 1000),
+          );
+          remaining.textContent = seconds
+            ? "Accept within " + seconds + "s"
+            : "Expired";
+          if (!seconds) item.querySelector("button").disabled = true;
+          else if (item.isConnected) setTimeout(tick, 500);
+        }
+        setTimeout(tick, 0);
         item.append(
           button("Accept offer", async () => {
             await api(
@@ -105,7 +207,7 @@
         sections.push(item);
       }
     }
-    const { orders } = await api("orders");
+    const { orders } = data;
     for (const order of orders) {
       const item = document.createElement("section");
       const title = document.createElement("p");
@@ -116,7 +218,37 @@
         order.status +
         " · ₹" +
         order.total;
+      item.className = "receipt";
       item.append(title);
+      if (order.name) item.append(el("h3", order.name));
+      if (order.items.length)
+        item.append(
+          el(
+            "p",
+            order.items.map((d) => d.quantity + " × " + d.name).join(" · "),
+          ),
+        );
+      item.append(
+        el(
+          "small",
+          new Date(order.created_at).toLocaleString() +
+            " · " +
+            (order.paid ? "Paid" : "Payment pending"),
+        ),
+      );
+      if (role === "rider" && order.quote) {
+        item.append(
+          el(
+            "p",
+            money(order.quote.rupees) +
+              " simulated payout · " +
+              order.quote.km +
+              " km",
+          ),
+        );
+        if (["READY", "PICKED_UP"].includes(order.status))
+          item.append(navigation(order));
+      }
       const id = "orders/" + order.id;
       const set = (name, status) =>
         item.append(
@@ -135,7 +267,10 @@
           );
         if (order.status === "PLACED") set("Cancel", "CANCELLED");
         item.append(
-          button("Track live", () => tracking.open(order.id)),
+          button("Track live", () => {
+            tracking.open(order.id);
+            $("customer-track").scrollIntoView({ block: "start" });
+          }),
           button("Ask about this order", async () => {
             const question = window.prompt(
               "Ask about your delivery",
@@ -171,18 +306,25 @@
     form.querySelector('[name="lng"]').closest("label").firstChild.textContent =
       "Drop-off longitude";
     let pending;
+    const legacy = el("details", undefined, "editor");
+    legacy.append(el("summary", "Custom test order"));
+    actions.append(legacy);
     const shops = async () => {
       const { restaurants } = await account.api("account/restaurants");
       form.restaurant.replaceChildren(
-        ...restaurants.map(
-          (shop, i) => new Option("Kitchen " + (i + 1), shop.id),
-        ),
+        ...restaurants
+          .filter((shop) => !shop.market)
+          .map((shop, i) => new Option("Kitchen " + (i + 1), shop.id)),
       );
-      form.querySelector('[type="submit"]').disabled = !restaurants.length;
+      form.querySelector('[type="submit"]').disabled =
+        !form.restaurant.options.length;
+      legacy.hidden = !form.restaurant.options.length;
       if (!restaurants.length)
         notice.textContent = "A restaurant must set its pickup point first.";
     };
-    $("actions").append(button("Refresh restaurants", shops));
+    legacy.append(button("Refresh restaurants", shops), form);
+    await action(() => market.browse(common))();
+    if (!actions.querySelector(".market")) legacy.open = true;
     await action(shops)();
     form.onsubmit = action(async () => {
       const body = {
@@ -212,17 +354,51 @@
     });
   }
   locationButton(form);
-  $("actions").append(form);
+  if (role === "restaurant") {
+    $("inbox-title").textContent = "Kitchen orders";
+    await action(() => market.kitchen(common))();
+    if (!form.isConnected) actions.append(form);
+  }
   if (role === "rider") {
     const status = document.createElement("p");
     status.setAttribute("role", "status");
-    const gps = roleLive.riderGPS(api, user.id, status);
+    const gps = roleLive.riderGPS(api, user.id, status, () => {
+      toggle.textContent = "Share live GPS";
+    });
     const toggle = button("Share live GPS", () => {
       toggle.textContent = gps.toggle() ? "Stop live GPS" : "Share live GPS";
     });
-    $("actions").append(toggle, status);
+    const manual = el("details", undefined, "editor");
+    manual.append(el("summary", "Send a single position"), form);
+    const controls = el("div", undefined, "rider-controls");
+    toggle.classList.add("primary");
+    controls.append(
+      el("h2", "Ready to ride?"),
+      el(
+        "p",
+        "Share your location to receive nearby offers. Keep this tab open.",
+      ),
+      toggle,
+      status,
+    );
+    actions.append(controls, manual);
+    $("inbox-title").textContent = "Offers & deliveries";
   }
   $("signout").onclick = action(account.signOut);
   $("refresh").onclick = action(refresh);
   await action(refresh)();
+  async function poll() {
+    if (!document.hidden) {
+      try {
+        await refresh();
+      } catch (e) {
+        $("sync").textContent = e.message;
+      }
+    }
+    setTimeout(poll, role === "rider" ? 2500 : 6000);
+  }
+  setTimeout(poll, 2500);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) action(refresh)();
+  });
 })();

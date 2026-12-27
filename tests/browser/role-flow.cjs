@@ -40,6 +40,9 @@ const { judge } = require("./admin.cjs");
     await rider.getByText("Live GPS sharing is on.").waitFor();
     const buyer = await enter("customer");
     await buyer
+      .locator("details.editor")
+      .evaluate((node) => (node.open = true));
+    await buyer
       .getByLabel("Drop-off latitude")
       .fill(String(near.latitude + 0.005));
     await buyer
@@ -47,7 +50,8 @@ const { judge } = require("./admin.cjs");
       .fill(String(near.longitude + 0.002));
     await buyer.getByLabel("Order total").fill("123.45");
     const created = buyer.waitForResponse(
-      (r) => r.url() === base + "/api/orders" && r.request().method() === "POST",
+      (r) =>
+        r.url() === base + "/api/orders" && r.request().method() === "POST",
     );
     await buyer.getByRole("button", { name: "Place order" }).click();
     // Other orders may have the same amount, including unfinished test runs.
@@ -68,7 +72,10 @@ const { judge } = require("./admin.cjs");
     await kitchen.getByRole("button", { name: "Accept order" }).click();
     await kitchen.getByRole("button", { name: "Mark ready" }).click();
     const ownTask = order(rider);
-    const offer = ownTask.getByRole("button", { name: "Accept offer", exact: true });
+    const offer = ownTask.getByRole("button", {
+      name: "Accept offer",
+      exact: true,
+    });
     for (let tries = 0; tries < 18 && !(await offer.count()); tries++) {
       await rider.locator("#refresh").click();
       await rider.waitForTimeout(800);
@@ -85,11 +92,14 @@ const { judge } = require("./admin.cjs");
     await rider
       .context()
       .setGeolocation({ ...near, latitude: near.latitude + 0.003 });
-    await buyer.waitForFunction((seconds) => {
-      const text = document.querySelector("#tracking-status").textContent;
-      const match = text.match(/ETA (\d+)/);
-      return match && Number(match[1]) < seconds;
-    }, Number(initial.match(/ETA (\d+)/)[1]));
+    await buyer.waitForFunction(
+      (seconds) => {
+        const text = document.querySelector("#tracking-status").textContent;
+        const match = text.match(/ETA (\d+)/);
+        return match && Number(match[1]) < seconds;
+      },
+      Number(initial.match(/ETA (\d+)/)[1]),
+    );
     const next = await buyer.locator("#tracking-status").textContent();
     assert.ok(
       Number(next.match(/ETA (\d+)/)[1]) <
@@ -107,7 +117,9 @@ const { judge } = require("./admin.cjs");
     assert.deepEqual(errors, []);
     console.log(
       "Private customer, restaurant and rider lifecycle, continuous GPS, SSE ETA and delivery passed",
-      initial, "to", next,
+      initial,
+      "to",
+      next,
     );
   } finally {
     await browser.close();

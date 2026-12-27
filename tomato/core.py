@@ -82,6 +82,7 @@ class User:
     role: str
     fleet: UUID
     exp: int
+    browser: bool = False
 
     def check(self, *roles):
         require(self.role in roles, 403, "FORBIDDEN", "This role cannot perform that action.")
@@ -129,7 +130,7 @@ def identity(credentials, *, browser_only=False, allow_browser=True):
             issuer=ISSUER,
             options={"require": ["sub", "iat", "exp", "role", "fleet"]},
         )
-        user = User(UUID(a["sub"]), a["role"], UUID(a["fleet"]), a["exp"])
+        user = User(UUID(a["sub"]), a["role"], UUID(a["fleet"]), a["exp"], bool(a.get("sid")))
         sid = UUID(a["sid"]) if "sid" in a else None
         if browser_only:
             require(sid, 401, "UNAUTHORIZED", "Sign in to continue.")

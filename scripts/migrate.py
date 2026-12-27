@@ -12,6 +12,8 @@ def migration_files():
 
 
 def migrate():
+    from scripts.kitchens import seed
+
     load_dotenv()
     with psycopg.connect(os.environ["DATABASE_URL"]) as c:
         c.execute("SELECT pg_advisory_xact_lock(hashtext('opentomato-migrate'))")
@@ -23,6 +25,7 @@ def migrate():
             ).fetchone():
                 c.execute(file.read_text(encoding="utf8"))
                 print("Applied", file.name)
+        seed(c)
 
 
 if __name__ == "__main__":

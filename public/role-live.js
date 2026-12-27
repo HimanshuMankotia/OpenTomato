@@ -1,6 +1,6 @@
 // Normal customer and rider workspaces use the same APIs as the demo.
 (() => {
-  function riderGPS(api, id, label) {
+  function riderGPS(api, id, label, onStop) {
     let running = false;
     let timer;
     let generation = 0;
@@ -17,6 +17,7 @@
       generation++;
       clearTimeout(timer);
       label.textContent = "Live GPS off.";
+      onStop?.();
     }
     async function tick(version) {
       if (!running || version !== generation) return;

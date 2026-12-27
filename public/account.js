@@ -125,6 +125,7 @@ async function start() {
       operations.className = "btn operations-link";
       operations.href = "/delays.html";
       operations.textContent = "Operations";
+      operations.title = "All orders and live delivery dashboard";
       document.querySelector("header .wrap").append(operations);
     }
     const button = document.createElement("button");

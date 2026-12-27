@@ -11,6 +11,8 @@
     <script defer src="/lib/leaflet.js"></script>
     <script defer src="/account.js"></script>
     <script defer src="/role-live.js"></script>
+    <link rel="stylesheet" href="/market.css" />
+    <script defer src="/market.js"></script>
     <script defer src="/workspace.js"></script>
   </head>
   <body>
@@ -23,6 +25,7 @@
     <main class="wrap account-area">
       <h1 id="title"></h1>
       <p id="workspace-status" role="status"></p>
+      <div id="offer-alert" role="status" aria-live="polite" hidden></div>
       <div id="actions"></div>
       <section id="customer-track" hidden>
         <h2>Live delivery</h2>
@@ -37,7 +40,8 @@
         </button>
       </section>
       <section>
-        <h2>My deliveries</h2>
+        <h2 id="inbox-title">My deliveries</h2>
+        <p id="sync" role="status"></p>
         <button id="refresh" class="btn">Refresh</button>
         <div id="deliveries"></div>
       </section>
