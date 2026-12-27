@@ -138,6 +138,10 @@ def change(id: UUID, body: Update, u=Depends(auth)):
     else:
         limit("status", u.id)
     with db() as c:
+        if body.status == "READY" and u.role == "restaurant":
+            updated = orders.ready_if_accepted(c, u, id)
+            if updated:
+                return tracking.render(updated)
         updated = orders.transition(c, u, id, body.status)
         if updated is not None:
             return tracking.render(updated)

@@ -180,6 +180,31 @@ KITCHEN_VIEW = """o.*,false AS surge,false AS pending,
             (SELECT jsonb_agg(to_jsonb(history) ORDER BY history.id)
              FROM (SELECT id,event,at FROM events WHERE order_id=o.id
                    UNION ALL SELECT id,event,at FROM logged) history) AS timeline"""
+
+
+def ready_if_accepted(c, u, oid):
+    """Lock by updating the paid, accepted order and enqueue before committing."""
+    # If ACCEPTED is still in flight this snapshot can miss it. Let the normal
+    # locked transition wait and recheck ownership and state in that case.
+    with c.pipeline():
+        written = c.execute(
+            f"""WITH changed AS (
+                UPDATE orders SET status='READY',updated_at=clock_timestamp()
+                WHERE id=%s AND restaurant_id=%s AND fleet=%s AND status='ACCEPTED' AND paid
+                RETURNING *
+            ){KITCHEN_EVENTS}, queued AS (
+                INSERT INTO dispatch_jobs(order_id,fleet,due)
+                SELECT id,fleet,updated_at FROM changed
+            )
+            SELECT {KITCHEN_VIEW} FROM changed o""",
+            (oid, u.id, u.fleet),
+        )
+    row = written.fetchone()
+    if row:
+        dispatch.publish(oid, row["updated_at"])
+    return row
+
+
 KITCHEN_SQL = f"""WITH changed AS (
             UPDATE orders SET status=%s,updated_at=clock_timestamp() WHERE id=%s RETURNING *
         ){KITCHEN_EVENTS}, queued AS (

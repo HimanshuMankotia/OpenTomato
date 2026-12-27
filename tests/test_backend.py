@@ -135,6 +135,38 @@ def test_accept_waiting_for_payment_sees_committed_receipt(api, monkeypatch):
     ]
 
 
+def test_ready_waiting_for_acceptance_includes_committed_event(api, monkeypatch):
+    customer, shop, _, _ = setup(api)
+    order = create(api, customer, shop).json()
+    assert api.post("/api/payments/webhook", **sign(order)).is_success
+    missed = Event()
+    attempt = orders.ready_if_accepted
+
+    def observe(*args):
+        row = attempt(*args)
+        assert row is None
+        missed.set()
+        return row
+
+    monkeypatch.setattr(orders, "ready_if_accepted", observe)
+    with ThreadPoolExecutor(1) as pool:
+        with db() as pending:
+            shop_id = UUID(shop["id"])
+            fleet = one(pending, "SELECT fleet FROM actors WHERE id=%s", shop_id)["fleet"]
+            kitchen = core.User(shop_id, "restaurant", fleet, 0)
+            orders.transition(pending, kitchen, UUID(order["id"]), "ACCEPTED")
+            response = pool.submit(status, api, shop, order, "READY")
+            assert missed.wait(5)
+        reply = response.result(timeout=5)
+    assert reply.status_code == 200
+    assert [e["event"] for e in reply.json()["timeline"]] == [
+        "PLACED",
+        "PAYMENT_SUCCEEDED",
+        "ACCEPTED",
+        "READY",
+    ]
+
+
 def test_checkout_quota_rejects_before_inserting_order(api, monkeypatch):
     customer, shop, _, _ = setup(api)
     monkeypatch.setitem(limits.BUDGETS, "order", (1, 1))

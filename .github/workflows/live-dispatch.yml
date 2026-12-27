@@ -1,0 +1,36 @@
+name: Live fixed-pacing dispatch benchmark
+on: workflow_dispatch
+permissions:
+  contents: read
+concurrency: production-dispatch-benchmark
+jobs:
+  measure:
+    if: github.ref == 'refs/heads/main' && github.repository == 'HimanshuMankotia/OpenTomato' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - run: uv sync --locked
+      - name: Exercise the production HTTPS API
+        env:
+          WEBHOOK_SECRET: ${{ secrets.EVAL_BENCHMARK_WEBHOOK_SECRET }}
+        run: |
+          test -n "$WEBHOOK_SECRET"
+          uv run python -m scripts.simulate --url https://opentomato.vercel.app \
+            --orders 300 --riders 100 --seconds 120 --uniform --no-hedge \
+            --lat 12.971 --lng 77.594 | tee result.json
+        shell: bash
+      - name: Check timing and assignment invariants
+        shell: python
+        run: |
+          import json
+          with open("result.json") as report:
+              r = json.load(report)
+          assert r["orders"] == 300 and r["riders"] == 100
+          assert r["pacing"] == "uniform" and r["hedge_enabled"] is False
+          assert r["unique_assignments"] == 200 and r["max_load"] == 2
+          assert r["peak_occupancy_violations"] == 0
+          assert r["within_budget"], r["submission_seconds"]
