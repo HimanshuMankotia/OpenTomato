@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { randomUUID } = require("node:crypto");
 const { chromium } = require("playwright");
 const { judge } = require("./admin.cjs");
 
@@ -95,6 +96,40 @@ async function verify(browser, base, role, width) {
   }
 }
 
+async function verifySignup(browser, base) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
+  const email = `practice-${randomUUID()}@example.test`;
+  const password = randomUUID();
+  async function enter(button) {
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill(password);
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await page.waitForURL("**/workspace.html");
+  }
+  try {
+    await page.goto(base);
+    await page.getByRole("link", { name: "Browse Menus", exact: true }).click();
+    await page.getByRole("link", { name: "Create a demo account" }).click();
+    await page.getByRole("heading", { name: "Create demo account" }).waitFor();
+    assert.equal(await page.locator('select option[value="admin"]').count(), 0);
+    await enter("Create demo account");
+    await page.getByRole("button", { name: "Open my test kitchen" }).waitFor();
+    assert.equal(await page.locator(".kitchen-card").count(), 20);
+    await page.getByRole("button", { name: "Open my test kitchen" }).click();
+    await page.locator(".basket h3").getByText("Dose & Co").waitFor();
+    for (const role of ["restaurant", "rider"]) {
+      await page.getByRole("button", { name: "Sign out", exact: true }).click();
+      await page.waitForURL("**/login.html");
+      await page.getByLabel("Sign in as").selectOption(role);
+      await enter("Sign in");
+      await page.getByRole("heading", { name: new RegExp(role + " workspace", "i") }).waitFor();
+    }
+    console.log("Self-service signup and Customer, Restaurant and Rider access passed");
+  } finally {
+    await page.close();
+  }
+}
+
 async function verifyGuest(browser, base) {
   const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
   try {
@@ -178,6 +213,7 @@ async function verifyGuest(browser, base) {
     ])
       await verify(browser, base, role, width);
     await verifyGuest(browser, base);
+    await verifySignup(browser, base);
   } finally {
     await browser.close();
   }

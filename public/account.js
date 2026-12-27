@@ -60,15 +60,37 @@ async function authorization() {
 async function start() {
   const form = document.getElementById("signin");
   if (form) {
-    const browse = new URLSearchParams(location.search).get("browse") === "menus";
-    if (browse) sessionStorage.removeItem("admin-return");
+    const params = new URLSearchParams(location.search);
+    const signup = params.get("create") === "1";
+    const browse = params.get("browse") === "menus";
+    if (browse || signup) sessionStorage.removeItem("admin-return");
     const pending = sessionStorage.getItem("admin-return");
     const walkthrough = pending === "/live.html";
     const description = document.getElementById("signin-description");
     const defaultDescription = description.textContent;
     const demo = document.getElementById("fill-demo");
+    const submit = form.querySelector('button[type="submit"]');
+    if (signup) {
+      document.title = "Create demo account · OpenTomato";
+      document.getElementById("signin-title").textContent = "Create demo account";
+      document.getElementById("role-label").textContent = "Start as";
+      const accountOption = document.getElementById("account-option");
+      accountOption.querySelector("span").textContent = "Already have an account?";
+      const option = accountOption.querySelector("a");
+      option.href = "/login.html";
+      option.textContent = "Sign in";
+      form.role.querySelector('option[value="admin"]').remove();
+      form.password.minLength = 12;
+      form.password.autocomplete = "new-password";
+      form.password.placeholder = "At least 12 characters";
+      submit.textContent = "Create demo account";
+      document.querySelector(".guest-login").hidden = true;
+    }
     const updateDescription = () => {
-      if (walkthrough && form.role.value === "admin") {
+      if (signup) {
+        description.textContent =
+          "Choose a demo email and password. Use the same login for Customer, Restaurant and Rider. No email is sent.";
+      } else if (walkthrough && form.role.value === "admin") {
         description.textContent =
           "Use the judge demo credentials, then sign in to open the four live scenarios.";
       } else if (browse && form.role.value === "customer") {
@@ -100,7 +122,7 @@ async function start() {
       button.disabled = true;
       notice.textContent = "";
       try {
-        const result = await api("account/login", {
+        const result = await api(signup ? "account/signup" : "account/login", {
           email: form.email.value.trim(),
           password: form.password.value,
           role: form.role.value,

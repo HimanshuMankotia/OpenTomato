@@ -69,13 +69,18 @@ def catalog(u=Depends(auth)):
     u.check("customer", "restaurant")
     limit("details", u.id)
     with db() as c:
-        return {
+        result = {
             "kitchens": c.execute(
                 """SELECT k.*,a.lat,a.lng FROM kitchens k JOIN actors a ON k.id=a.id
             WHERE a.fleet=%s AND (%s OR a.id=%s) ORDER BY k.city,k.name""",
                 (u.fleet, u.role == "customer", u.id),
             ).fetchall()
         }
+        if u.browser and u.role == "customer":
+            practice = one(c, "SELECT restaurant_id FROM sandbox_accounts WHERE customer_id=%s", u.id)
+            if practice:
+                result["practice_kitchen_id"] = practice["restaurant_id"]
+        return result
 
 
 @router.post("/menu")

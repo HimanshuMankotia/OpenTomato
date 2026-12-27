@@ -1,4 +1,4 @@
-"""Provisioned browser accounts. Evaluator JWTs cannot start a browser session."""
+"""Browser accounts and isolated demo signup. Evaluator JWTs cannot start browser sessions."""
 
 import hashlib
 import hmac
@@ -22,12 +22,18 @@ REFRESH_DAYS = 7
 ACCESS_SECONDS = 600
 PUBLIC_EMAIL = "judge@opentomato.demo"
 PUBLIC_CODE = "OpenTomato-Guest-Demo"
+DEMO_ROLES = ("customer", "restaurant", "rider")
 
 
 class Login(Body):
     email: str = Field(min_length=3, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
     password: str = Field(min_length=1, max_length=128)
     role: Literal["customer", "restaurant", "rider", "admin"] | None = None
+
+
+class Signup(Login):
+    password: str = Field(min_length=12, max_length=128)
+    role: Literal["customer", "restaurant", "rider"] = "customer"
 
 
 def digest(password, salt):
@@ -54,16 +60,39 @@ def find_account(settings, email):
     return settings.get("users", {}).get(email)
 
 
-def verify_family(family, user):
+def sandbox_actor(account, role):
+    if account and role in DEMO_ROLES:
+        return {
+            "id": str(account[role + "_id"]),
+            "role": role,
+            "salt": account["salt"].hex(),
+        }
+    return None
+
+
+def resolve_session(c, record):
+    if record["sandbox_role"]:
+        account = one(
+            c,
+            """SELECT salt,fleet,customer_id,restaurant_id,rider_id
+               FROM sandbox_accounts WHERE email=%s""",
+            record["email"],
+        )
+        actor = sandbox_actor(account, record["sandbox_role"])
+        return actor, {"fleet": str(account["fleet"])} if actor else {}
     settings = config()
+    return find_account(settings, record["email"]), settings
+
+
+def verify_family(family, user):
     with db() as c:
         record = one(
             c,
-            """SELECT email,version FROM browser_sessions
+            """SELECT email,version,sandbox_role FROM browser_sessions
                         WHERE id=%s AND NOT revoked AND expires_at>clock_timestamp()""",
             family,
         )
-    actor = record and find_account(settings, record["email"])
+        actor, settings = resolve_session(c, record) if record else (None, {})
     require(
         actor
         and actor["salt"] == record["version"]
@@ -136,17 +165,97 @@ def provision(c, settings):
             )
 
 
+def start_session(c, email, actor, *, sandbox=False):
+    family = uuid4()
+    expires = datetime.now(UTC) + timedelta(days=REFRESH_DAYS)
+    c.execute(
+        "DELETE FROM browser_sessions WHERE id IN (SELECT id FROM browser_sessions WHERE expires_at<=clock_timestamp() LIMIT 20 FOR UPDATE SKIP LOCKED)"
+    )
+    c.execute(
+        """INSERT INTO browser_sessions(id,email,version,expires_at,sandbox_role)
+           VALUES(%s,%s,%s,%s,%s)""",
+        (family, email, actor["salt"], expires, actor["role"] if sandbox else None),
+    )
+    return family, next_refresh(c, family), expires
+
+
+@router.post("/signup", status_code=201)
+def signup(body: Signup, req: Request, res: Response):
+    """Create one private practice fleet with customer, restaurant and rider workspaces."""
+    from scripts.kitchens import SAMPLES, seed_kitchen
+
+    email = body.email.casefold()
+    ip = client_ip(req)
+    limit("signup", ip)
+    limit("login", ip)
+    settings = config()
+    require(
+        email != PUBLIC_EMAIL and not find_account(settings, email),
+        409,
+        "ACCOUNT_EXISTS",
+        "Choose another demo email or sign in.",
+    )
+    fleet, customer, rider = uuid4(), uuid4(), uuid4()
+    kitchen_ids = [uuid4() for _ in SAMPLES]
+    salt = secrets.token_bytes(16)
+    hashed = digest(body.password, salt)
+    with db() as c:
+        require(
+            not one(c, "SELECT 1 FROM sandbox_accounts WHERE email=%s", email),
+            409,
+            "ACCOUNT_EXISTS",
+            "Choose another demo email or sign in.",
+        )
+        c.execute(
+            """INSERT INTO actors(id,fleet,role,capacity)
+               VALUES(%s,%s,'customer',NULL),(%s,%s,'rider',2)""",
+            (customer, fleet, rider, fleet),
+        )
+        c.execute("INSERT INTO slots VALUES (%s,1),(%s,2)", (rider, rider))
+        with c.pipeline():
+            for uid, sample in zip(kitchen_ids, SAMPLES, strict=True):
+                seed_kitchen(c, fleet, uid, sample)
+        account = one(
+            c,
+            """INSERT INTO sandbox_accounts
+                (email,salt,password_hash,fleet,customer_id,restaurant_id,rider_id)
+                VALUES(%s,%s,%s,%s,%s,%s,%s)
+                ON CONFLICT(email) DO NOTHING RETURNING *""",
+            email,
+            salt,
+            hashed,
+            fleet,
+            customer,
+            kitchen_ids[0],
+            rider,
+        )
+        require(account, 409, "ACCOUNT_EXISTS", "Choose another demo email or sign in.")
+        actor = sandbox_actor(account, body.role)
+        family, refresh, expires = start_session(c, email, actor, sandbox=True)
+    return issue(res, actor, {"fleet": str(fleet)}, family, refresh, expires)
+
+
 @router.post("/login")
 def login(body: Login, req: Request, res: Response):
     email = body.email.casefold()
     limit("login", client_ip(req))
     settings = config()
     actor = find_account(settings, email)
+    sandbox = None
+    if not actor and email != PUBLIC_EMAIL:
+        with db() as c:
+            sandbox = one(c, "SELECT * FROM sandbox_accounts WHERE email=%s", email)
+        if sandbox:
+            actor = sandbox_actor(sandbox, body.role or "customer")
     if actor and actor["role"] == "demo":
         verified = hmac.compare_digest(body.password.encode(), PUBLIC_CODE.encode())
     else:
         salt = bytes.fromhex(actor["salt"]) if actor else bytes(16)
-        expected = bytes.fromhex(actor["hash"]) if actor else bytes(64)
+        expected = (
+            sandbox["password_hash"]
+            if sandbox
+            else (bytes.fromhex(actor["hash"]) if actor else bytes(64))
+        )
         verified = hmac.compare_digest(digest(body.password, salt), expected)
     selected_role = "admin" if actor and actor["role"] == "demo" else actor and actor["role"]
     require(
@@ -155,19 +264,12 @@ def login(body: Login, req: Request, res: Response):
         "INVALID_LOGIN",
         "Email, password or selected role is incorrect.",
     )
-    family = uuid4()
-    expires = datetime.now(UTC) + timedelta(days=REFRESH_DAYS)
     with db() as c:
-        if actor["role"] != "demo":
+        if not sandbox and actor["role"] != "demo":
             provision(c, settings)
-        c.execute(
-            "DELETE FROM browser_sessions WHERE id IN (SELECT id FROM browser_sessions WHERE expires_at<=clock_timestamp() LIMIT 20 FOR UPDATE SKIP LOCKED)"
-        )
-        c.execute(
-            "INSERT INTO browser_sessions(id,email,version,expires_at) VALUES(%s,%s,%s,%s)",
-            (family, email, actor["salt"], expires),
-        )
-        refresh = next_refresh(c, family)
+        family, refresh, expires = start_session(c, email, actor, sandbox=bool(sandbox))
+    if sandbox:
+        settings = {"fleet": str(sandbox["fleet"])}
     return issue(res, actor, settings, family, refresh, expires)
 
 
@@ -176,7 +278,6 @@ def refresh(req: Request, res: Response):
     raw = req.cookies.get(COOKIE)
     require(raw, 401, "UNAUTHORIZED", "Sign in to continue.")
     key = refresh_digest(raw)
-    settings = config()
     new = None
     with db() as c:
         family = one(
@@ -186,7 +287,7 @@ def refresh(req: Request, res: Response):
             key,
         )
         if family and not family["revoked"] and family["expires_at"] > datetime.now(UTC):
-            actor = find_account(settings, family["email"])
+            actor, settings = resolve_session(c, family)
             spent = one(c, "SELECT spent FROM browser_refresh_tokens WHERE digest=%s", key)["spent"]
             if spent or not actor or actor["salt"] != family["version"]:
                 c.execute("UPDATE browser_sessions SET revoked=true WHERE id=%s", (family["id"],))

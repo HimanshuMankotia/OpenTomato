@@ -33,7 +33,8 @@ const market = (() => {
     return input;
   }
   async function browse({ api, button, notice, actions, locate, refresh }) {
-    const { kitchens } = await api("market/kitchens");
+    const { kitchens, practice_kitchen_id: practiceKitchenId } =
+      await api("market/kitchens");
     if (!kitchens.length) return;
     const root = el("div", undefined, "market");
     actions.prepend(root);
@@ -88,7 +89,25 @@ const market = (() => {
     catalogue.append(count, cards);
     side.append(mapNode, info, basket);
     grid.append(catalogue, side);
-    root.append(title, toolbar, grid);
+    root.append(title);
+    const practice = kitchens.find((k) => k.id === practiceKitchenId);
+    if (practice) {
+      const instructions = el("div", undefined, "practice-kitchen");
+      instructions.append(
+        el(
+          "p",
+          "For a full delivery, order from " +
+            practice.name +
+            ". Sign in as Restaurant to prepare it and as Rider to deliver it.",
+        ),
+        button("Open my test kitchen", () => {
+          const kitchen = kitchens.find((k) => k.id === practiceKitchenId);
+          if (kitchen) choose(kitchen, true);
+        }),
+      );
+      root.append(instructions);
+    }
+    root.append(toolbar, grid);
     const map = mapAt(mapNode),
       markers = L.layerGroup().addTo(map);
     const cart = new Map();
@@ -132,7 +151,7 @@ const market = (() => {
       selectPoint(event.latlng);
       render(false);
     });
-    function choose(k) {
+    function choose(k, clearSearch = false) {
       if (busy) return;
       if (
         selected !== k &&
@@ -143,6 +162,7 @@ const market = (() => {
       if (selected !== k) cart.clear();
       selected = k;
       city.value = k.city;
+      if (clearSearch) search.value = "";
       message.textContent = "";
       drawMenu();
       render();

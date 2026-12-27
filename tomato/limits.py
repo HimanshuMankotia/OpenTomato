@@ -10,6 +10,7 @@ from .core import HOSTED, Error, standalone
 BUDGETS = {
     "eval": (60, 60),
     "login": (8, 8),
+    "signup": (2, 4),
     "order": (500, 500),
     "gps": (120, 30),
     "support": (15, 15),

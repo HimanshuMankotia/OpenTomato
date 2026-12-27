@@ -217,21 +217,25 @@ def seed(c):
     for actor in settings.get("users", {}).values():
         if "sample" not in actor:
             continue
-        city, area, lat, lng, name, photo, dishes = SAMPLES[actor["sample"]]
-        menu = [
-            {"name": dish, "price": int(price)}
-            for dish, price in (entry.split(":") for entry in dishes.split("|"))
-        ]
-        c.execute(
-            """INSERT INTO actors(id,fleet,role,lat,lng) VALUES (%s,%s,'restaurant',%s,%s)
-                     ON CONFLICT DO NOTHING""",
-            (actor["id"], settings["fleet"], lat, lng),
-        )
-        c.execute(
-            """INSERT INTO kitchens(id,name,city,area,photo,menu)
-                     VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-            (actor["id"], name, city, area, photo, Jsonb(menu)),
-        )
+        seed_kitchen(c, settings["fleet"], actor["id"], SAMPLES[actor["sample"]])
+
+
+def seed_kitchen(c, fleet, uid, sample):
+    city, area, lat, lng, name, photo, dishes = sample
+    menu = [
+        {"name": dish, "price": int(price)}
+        for dish, price in (entry.split(":") for entry in dishes.split("|"))
+    ]
+    c.execute(
+        """INSERT INTO actors(id,fleet,role,lat,lng) VALUES (%s,%s,'restaurant',%s,%s)
+                 ON CONFLICT DO NOTHING""",
+        (uid, fleet, lat, lng),
+    )
+    c.execute(
+        """INSERT INTO kitchens(id,name,city,area,photo,menu)
+                 VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+        (uid, name, city, area, photo, Jsonb(menu)),
+    )
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@
 
 - **Automated evaluation.** Open the API docs and use `POST /api/eval/actors` to provision an isolated fleet. Use the returned bearer tokens and the signed payment request to run the delivery lifecycle. [API docs](https://opentomato.vercel.app/docs) · [Evaluator request examples](#evaluation-api-access)
 - **Browser walkthrough.** Choose **Open judge demo** on the homepage. The sign-in page selects Admin. Choose **Use judge demo credentials**, then **Sign in** to run delivery, offer expiry, capacity and batching scenarios. The public demo account can only access the evaluation console. [Public judge demo](https://opentomato.vercel.app/live.html)
-- **Customer menus.** Choose **Browse Menus** and sign in with a privately shared customer account. The catalog opens on **All cities**. Search across all 20 kitchens or choose a city marker to see individual pickup pins. Checkout requires customer sign-in. [Browse Menus](https://opentomato.vercel.app/login.html?browse=menus)
+- **Customer menus.** Choose **Browse Menus** and sign in, or create a demo account from the sign-in page. The catalog opens on **All cities**. Search across all 20 kitchens or choose a city marker to see individual pickup pins. Checkout requires customer sign-in. [Browse Menus](https://opentomato.vercel.app/login.html?browse=menus) · [Create demo account](https://opentomato.vercel.app/login.html?create=1)
 
 OpenTomato dispatches paid food orders to nearby riders. Every active offer reserves a real capacity slot in PostgreSQL. Customers see order changes, rider fixes and an estimated arrival time over Server-Sent Events.
 
@@ -26,7 +26,9 @@ Open **Dispatch** for an order to inspect the last search radius, local waiting 
 
 ## Sign in
 
-Choose your role on the [sign-in page](https://opentomato.vercel.app/login.html). The option must match the role assigned to the account. Judges can use the public demo credentials shown there to run the demos. Individual role workspaces and the operations dashboard use private credentials. The evaluator hooks still accept their documented bearer tokens and signed payment requests.
+Choose your role on the [sign-in page](https://opentomato.vercel.app/login.html). One self-service demo account opens Customer, Restaurant and Rider in its own test fleet. Use an unused demo email and a unique password of at least 12 characters. No email is sent, and there is no email verification or password reset. The private Admin dashboard still uses a provisioned account. Judges can use the public judge credentials for the evaluation console. The evaluator hooks still accept their documented bearer tokens and signed payment requests.
+
+For a self-service delivery, select **Open my test kitchen** in Customer and order from **Dose & Co**. Confirm the test payment. Open Restaurant with the same demo login in another browser profile to accept and prepare that order. In a third profile, sign in as Rider and send a position near the pickup to receive the offer. The other 19 kitchens let you explore menus and place test orders. They do not have a restaurant operator in your fleet.
 
 | Role | Workspace |
 | --- | --- |
@@ -41,7 +43,7 @@ To run sign-in locally, use `uv run python -m scripts.create_web_accounts PRIVAT
 
 ## Order from a demo kitchen
 
-The [marketplace](https://opentomato.vercel.app/workspace.html) uses the private role accounts. Use separate devices or browser profiles for simultaneous logins. The public judge console offers the four self-contained scenarios.
+The [marketplace](https://opentomato.vercel.app/workspace.html) accepts self-service demo accounts and separately provisioned role accounts. Use separate devices or browser profiles for simultaneous logins. The public judge console offers four self-contained scenarios.
 
 1. **Customer** • Choose Bengaluru, Delhi, Hyderabad or Mumbai, or search all 20 kitchens. Each city starts with five fictional businesses. Their menus, availability and pickup pins live in PostgreSQL. Search for a dish, select a pin or card and choose quantities. Tap the map for delivery or allow GPS. The demo serves a 15 km straight-line area per kitchen. Place the order and confirm the test payment under My deliveries.
 2. **Restaurant** • Use that kitchen's login to see the paid ticket and the quantities. Accept it and mark it ready. Manage menu & availability controls dishes, whole-rupee prices and closure. Edit pickup pin sets the marker for future orders.
@@ -256,6 +258,7 @@ This measures one paced test cohort, not a full 50,000-order day. An earlier hos
 | Dec 27, 2026 | Codex implemented the 20-kitchen marketplace, generated illustrative food images, built the private dashboard and tested the role handoffs. | [Role checks](tests/browser/market.cjs) and [checkout tests](tests/test_market.py) |
 | Dec 27, 2026 | Codex reduced paid acceptance SQL calls, added timing controls, scoped parked searches by pickup distance, validated pins, recovered delivered claims and refined local intent selection. | [Focused checks and limitations](docs/TEST_RESULTS.md#december-27-evaluator-review-fixes) |
 | Dec 27, 2026 | Codex built the public homepage, clarified evaluator and customer sign-in paths, and added city grouping to the kitchen map. | [Entry points](public/index.html) and [marketplace](public/market.js) |
+| Dec 27, 2026 | Codex added self-service demo signup and isolated Customer, Restaurant and Rider workspaces. | [Accounts](tomato/accounts.py) and [signup coverage](tests/test_accounts.py) |
 
 `AI_MODEL=local` combines language rules with a small multilingual Naive Bayes classifier for English, Hindi and Hinglish questions. Replies use English templates and authenticated order data. The only tools are `get_order_status`, `get_rider_location`, `get_current_eta`, `get_order_timeline` and `classify_delivery_delay`. Unconfirmed delay causes return UNKNOWN. Local mode makes no external AI calls. To reproduce the 100-question support check, run `uv run python -m scripts.check_support --url http://127.0.0.1:8000 --lat 12.971 --lng 77.594` against an evaluation deployment with a running database. Repeat with `--holdout` for the separate 45-question set. Each run creates isolated test orders.
 

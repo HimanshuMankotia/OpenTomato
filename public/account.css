@@ -177,6 +177,15 @@
 .account-form button {
   justify-content: center;
 }
+#account-option {
+  margin-bottom: 18px;
+}
+#account-option a {
+  color: var(--green);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 #login-notice,
 #workspace-status {
   color: #87402a;

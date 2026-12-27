@@ -10,6 +10,107 @@ from app import app
 from tomato import accounts
 
 
+def test_signup_creates_isolated_customer_restaurant_and_rider_workspaces(monkeypatch):
+    from tomato import dispatch
+    from tomato.core import db
+
+    monkeypatch.setenv(
+        "WEB_ACCOUNTS",
+        json.dumps(
+            {
+                "fleet": str(uuid4()),
+                "users": {"member@example.test": {"role": "customer"}},
+            }
+        ),
+    )
+    monkeypatch.delenv("KITCHENS_1", raising=False)
+    monkeypatch.delenv("KITCHENS_2", raising=False)
+    email = f"practice-{uuid4()}@example.test"
+    password = uuid4().hex
+    body = {"email": email, "password": password}
+
+    def auth(reply):
+        assert reply.is_success, reply.status_code
+        return {"Authorization": "Bearer " + reply.json()["token"]}
+
+    with (
+        TestClient(app, client=("signup-buyer", 50110)) as buyer,
+        TestClient(app, client=("signup-kitchen", 50111)) as kitchen,
+        TestClient(app, client=("signup-rider", 50112)) as rider,
+        TestClient(app, client=("signup-other", 50113)) as other,
+    ):
+        signup = "/api/account/signup"
+        login = "/api/account/login"
+        assert buyer.post(signup, json=body | {"role": "admin"}).status_code == 422
+        assert buyer.post(signup, json=body | {"password": "short"}).status_code == 422
+        assert buyer.post(signup, json=body | {"email": accounts.PUBLIC_EMAIL}).status_code == 409
+        assert buyer.post(signup, json=body | {"email": "member@example.test"}).status_code == 409
+        created = buyer.post(signup, json=body)
+        assert created.status_code == 201 and created.json()["role"] == "customer"
+        assert buyer.post(signup, json=body | {"email": email.upper()}).status_code == 409
+        assert buyer.post(login, json=body | {"role": "admin"}).status_code == 401
+        buyer_auth = auth(buyer.post("/api/account/refresh"))
+        assert buyer.get("/api/ops/delays", headers=buyer_auth).status_code == 403
+        assert buyer.get("/api/eval/comparison", headers=buyer_auth).status_code == 403
+        catalog = buyer.get("/api/market/kitchens", headers=buyer_auth).json()
+        assert len(catalog["kitchens"]) == 20
+        shop = next(k for k in catalog["kitchens"] if k["id"] == catalog["practice_kitchen_id"])
+        restaurant_auth = auth(kitchen.post(login, json=body | {"role": "restaurant"}))
+        assert kitchen.get("/api/market/kitchens", headers=restaurant_auth).json()["kitchens"] == [shop]
+        rider_login = rider.post(login, json=body | {"role": "rider"})
+        assert rider_login.json()["role"] == "rider"
+        rid = rider_login.json()["id"]
+        rider_auth = auth(rider.post("/api/account/refresh"))
+        point = {"lat": shop["lat"], "lng": shop["lng"]}
+        assert rider.post(f"/api/riders/{rid}/location", json=point, headers=rider_auth).is_success
+        checkout = {
+            "restaurant_id": shop["id"],
+            "items": [shop["menu"][0] | {"quantity": 1}],
+            "delivery": point,
+        }
+        created_order = buyer.post(
+            "/api/orders", json=checkout, headers=buyer_auth | {"Idempotency-Key": uuid4().hex}
+        )
+        assert created_order.status_code == 201
+        order = created_order.json()["id"]
+        assert buyer.post(f"/api/payments/eval/{order}", headers=buyer_auth).is_success
+        assert kitchen.get("/api/market/inbox", headers=restaurant_auth).json()["orders"]
+        for step in ("ACCEPTED", "READY"):
+            assert kitchen.post(
+                f"/api/orders/{order}/status", json={"status": step}, headers=restaurant_auth
+            ).is_success
+        assert dispatch.process(order)
+        offers = rider.get(f"/api/riders/{rid}/offers", headers=rider_auth).json()["offers"]
+        assert len(offers) == 1 and offers[0]["order_id"] == order
+        offer = offers[0]["offer_id"]
+        assert rider.post(f"/api/riders/{rid}/offers/{offer}/accept", headers=rider_auth).is_success
+        for step in ("PICKED_UP", "DELIVERED"):
+            assert rider.post(
+                f"/api/orders/{order}/status", json={"status": step}, headers=rider_auth
+            ).is_success
+        other_auth = auth(other.post(signup, json=body | {"email": f"other-{uuid4()}@example.test"}))
+        other_catalog = other.get("/api/market/kitchens", headers=other_auth).json()
+        assert len(other_catalog["kitchens"]) == 20
+        assert set(k["id"] for k in catalog["kitchens"]).isdisjoint(
+            k["id"] for k in other_catalog["kitchens"]
+        )
+        assert other.get(f"/api/orders/{order}", headers=other_auth).status_code == 404
+        assert (
+            other.post(
+                "/api/orders", json=checkout, headers=other_auth | {"Idempotency-Key": uuid4().hex}
+            ).status_code
+            == 404
+        )
+        assert rider.post("/api/account/logout").is_success
+        assert rider.get("/api/account/session", headers=rider_auth).status_code == 401
+        with db() as c:
+            record = c.execute(
+                "SELECT salt,password_hash FROM sandbox_accounts WHERE email=%s", (email,)
+            ).fetchone()
+            assert record["password_hash"] != password.encode()
+            assert record["password_hash"] == accounts.digest(password, bytes(record["salt"]))
+
+
 def test_signin_roles_and_evaluator(monkeypatch):
     password = "test-login-credential"
     salt = bytes(16)
