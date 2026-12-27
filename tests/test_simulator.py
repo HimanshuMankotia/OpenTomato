@@ -135,6 +135,26 @@ def test_timeout_is_recorded_and_releases_permit(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_fresh_connection_control_and_timing_omit_sensitive_headers():
+    async def scenario():
+        timings = iter(["edge;dur=1, app;dur=0.1", "app;dur=invalid"])
+
+        async def handler(request):
+            return web.Response(headers={"Server-Timing": next(timings), "X-Private": "private"})
+
+        async with serve(handler) as url, Transport(url, hedge=False, fresh=True) as pool:
+            samples = []
+            for _ in range(2):
+                await pool.request("GET", "probe", "offers", samples=samples)
+            report = pool.report()
+            assert report["request_sends"] == {"fresh": 2}
+            assert [s["app_ms"] for s in samples] == [0.1, None]
+            assert report["timing_by_operation"]["offers"]["samples"] == 1
+            assert "private" not in str((samples, report))
+
+    asyncio.run(scenario())
+
+
 def test_admission_never_exceeds_capacity():
     async def scenario():
         busy = peak = 0

@@ -2,6 +2,21 @@
 
 The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
 
+## December 27 evaluator review fixes
+
+Before these changes, the hosted fixed-arrival run on `25f532a` took 120.885 s through the final READY acknowledgement. It recovered 72 socket timeouts. The last launch at 119.609 s left 391 ms for four sequential requests. There were 200 unique assignments, 100 searches and zero capacity violations. The hosted deadline remains unverified on the revised code.
+
+Local PostgreSQL 19 passed 46 focused tests in 29.84 s. These covered concurrent payment visibility, quota, role and checkout validation, geographic wakeups, delivered-offer retries and support. The generated OpenAPI document matched all 27 paths and schemas on `25f532a`. The [SQL profiler](../scripts/profile_backend.py) counted one SQL call per paid acceptance over 220 samples. Two short loopback simulations used eight orders, two kitchens and three riders each. Both finished with six assignments and two searches. The persistent pool reused 51 connections across 59 sends. The fresh control used 59 new connections. These runs check instrumentation and invariants only.
+
+| Local support set | Previous tool choices correct | Revised | Revised TestClient p95 |
+| --- | ---: | ---: | ---: |
+| [Development questions](../tests/data/support_100.json) | 81/100 | 100/100 | 19.224 ms |
+| [Separate questions](../tests/data/support_holdout.json) | 36/45 | 42/45 | 19.249 ms |
+
+The second set was written and scored before changing the router. It has 15 questions per language, with 14 correct in each. The original 100 informed development. Both sets are synthetic and exercise unpaid orders. Timings exclude public network latency. Both required prompts selected the expected tools and the API returned consistent authorized facts across all 145 requests.
+
+The full local retest passed 112 tests in 50.02 s on PostgreSQL 19. Ruff and browser JavaScript syntax checks passed. With fixed arrival spacing and no hedging, the local simulator acknowledged all 300 orders through READY in 119.639 s. The server recorded 119.612 s from first PLACED to last READY. The 100 moving riders held 200 unique assignments and 100 orders remained searching. Peak load was two, with zero capacity violations and zero transport retries. Checkout p95 was 159 ms and READY-to-accept p95 was 1,151 ms. This run used loopback and local workers. The public deadline still needs a hosted run on the revised code.
+
 ## December 27 marketplace
 
 At `66632c7` the [marketplace browser test](../tests/browser/market.cjs) passed locally and on Vercel. Five separate Chrome contexts used the customer, two restaurants, rider and private admin accounts. The customer saw five kitchens in each of Bengaluru, Mumbai, Delhi and Hyderabad, then 20 in the combined list. A dish search narrowed the map to one pin. The checkout response priced one Ghee podi dosa at ₹145. The paid ticket appeared at the chosen kitchen and the second kitchen's inbox stayed separate.

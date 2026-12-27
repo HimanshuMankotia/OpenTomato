@@ -53,7 +53,7 @@ async def run(args):
     lat, lng = args.lat, args.lng
     secret = os.environ["WEBHOOK_SECRET"].encode()
     pacer = Pacer(n, args.seconds, args.uniform)
-    async with Transport(args.url, hedge=not args.no_hedge) as client:
+    async with Transport(args.url, hedge=not args.no_hedge, fresh=args.fresh_connections) as client:
         retries = Counter()
         retry_operations = Counter()
 
@@ -61,7 +61,7 @@ async def run(args):
             retries[reason] += 1
             retry_operations[f"{operation(path)}.{reason}"] += 1
 
-        async def call(path, actor=None, data=None, headers=None, raw=None):
+        async def call(path, actor=None, data=None, headers=None, raw=None, *, samples=None):
             h = headers or {}
             if actor:
                 h["Authorization"] = "Bearer " + actor["token"]
@@ -78,15 +78,16 @@ async def run(args):
                         headers=h,
                         json=data,
                         data=raw,
+                        samples=samples,
                         replayable=attempt == 0 and replay_safe(path, h, data, raw),
                     )
                     if status == 409 and path.endswith("/status"):
-                        view = await call(path.removesuffix("/status"), actor)
+                        view = await call(path.removesuffix("/status"), actor, samples=samples)
                         if view["status"] == data["status"]:
                             return view
                     if status == 409 and raw:
                         oid = json.loads(raw)["data"]["order_id"]
-                        view = await call("orders/" + oid, shop_for[oid])
+                        view = await call("orders/" + oid, shop_for[oid], samples=samples)
                         if view["payment_status"] == "SUCCEEDED":
                             return view
                     if status in (429, 503) and retry_after is not None:
@@ -130,6 +131,7 @@ async def run(args):
         latencies = []
         lifecycle = []
         launched = []
+        last_completed = {}
         stop = asyncio.Event()
 
         async def fix(i, t):
@@ -149,6 +151,7 @@ async def run(args):
 
         async def start_order(i):
             sent = time.monotonic()
+            samples = []
             launched.append(sent - start)
             customer = people["customers"][i % m]
             shop = shops[i % len(shops)]
@@ -161,6 +164,7 @@ async def run(args):
                     delivery=dict(lat=lat + 0.005 + 0.0001 * (i % 10), lng=lng + 0.005),
                 ),
                 {"Idempotency-Key": str(uuid4())},
+                samples=samples,
             )
             oid = o["id"]
             shop_for[oid] = shop
@@ -171,13 +175,18 @@ async def run(args):
             ).encode()
             ts = str(int(time.time()))
             sig = hmac.new(secret, ts.encode() + b"." + raw, "sha256").hexdigest()
-            await call("payments/webhook", headers={"X-Signature": f"t={ts},v1={sig}"}, raw=raw)
+            await call(
+                "payments/webhook", headers={"X-Signature": f"t={ts},v1={sig}"}, raw=raw, samples=samples
+            )
             for state in ("ACCEPTED", "READY"):
                 if state == "READY":
                     ready_at[oid] = time.monotonic()
-                await call(f"orders/{oid}/status", shop, dict(status=state))
+                await call(f"orders/{oid}/status", shop, dict(status=state), samples=samples)
 
             duration = time.monotonic() - sent
+            last_completed.update(
+                launch_s=round(sent - start, 3), duration_ms=round(duration * 1000), responses=samples
+            )
             lifecycle.append(duration)
             pacer.observed.append(duration)
 
@@ -281,6 +290,7 @@ async def run(args):
                     within_budget=submitted <= args.seconds,
                     last_launch_seconds=round(max(launched), 3),
                     final_drain_seconds=round(submitted - max(launched), 3),
+                    last_completed_checkout=last_completed,
                     create_to_ready_p95_ms=round(1000 * percentile(lifecycle, 0.95)),
                     hedge_enabled=not args.no_hedge,
                     transport=client.report(),
@@ -314,6 +324,9 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--no-hedge", action="store_true", help="Keep one shared pool and disable delayed duplicates"
+    )
+    parser.add_argument(
+        "--fresh-connections", action="store_true", help="Control run without persistent connections"
     )
     parser.add_argument("--lat", type=float, required=True)
     parser.add_argument("--lng", type=float, required=True)

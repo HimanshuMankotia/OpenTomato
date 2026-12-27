@@ -1,5 +1,7 @@
 """Regression tests for query folding, eligibility pruning and grouped demand."""
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -20,7 +22,7 @@ from test_delivery import (
     take,
 )
 
-from tomato import core, dispatch, limits, pressure
+from tomato import core, dispatch, limits, orders, pressure
 from tomato.core import RADIUS, SURGE_RADIUS, db, one
 
 api = test_delivery.api
@@ -48,6 +50,21 @@ def test_write_views_match_reads_and_replay_returns_current_state(api):
     assert replay.status_code == 200 and replay.json() == current
 
 
+def test_evaluator_default_destination_and_replay_keep_original_pins(api):
+    u, shop, _, _ = setup(api)
+    auth = headers(u) | {"Idempotency-Key": "fallback"}
+    body = dict(restaurant_id=shop["id"], total=25)
+    first = api.post("/api/orders", json=body, headers=auth)
+    assert first.status_code == 201 and first.json()["delivery"] == near
+    with db() as c:
+        c.execute("UPDATE actors SET lat=NULL WHERE id=%s", (shop["id"],))
+    replay = api.post("/api/orders", json=body, headers=auth)
+    assert replay.status_code == 200 and replay.json() == first.json()
+    changed = api.post("/api/orders", json=body | {"total": 30}, headers=auth)
+    assert changed.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+    assert create(api, u, shop).json()["error"]["code"] == "PICKUP_NOT_SET"
+
+
 def test_concurrent_ready_publishes_one_job_and_event(api, monkeypatch):
     customer, shop, _, _ = setup(api)
     order = create(api, customer, shop).json()
@@ -66,6 +83,56 @@ def test_concurrent_ready_publishes_one_job_and_event(api, monkeypatch):
             ]
             == 1
         )
+
+
+def test_paid_acceptance_one_winner_and_one_quota_charge_per_attempt(api, monkeypatch):
+    customer, shop, _, _ = setup(api)
+    _, stranger, _, _ = setup(api)
+    order = create(api, customer, shop).json()
+    assert api.post("/api/payments/webhook", **sign(order)).is_success
+    assert status(api, stranger, order, "ACCEPTED").status_code == 404
+    monkeypatch.setitem(limits.BUDGETS, "status", (1, 12))
+    replies = race(lambda _: status(api, shop, order, "ACCEPTED"), 12)
+    assert sorted(r.status_code for r in replies) == [200] + [409] * 11
+    winner = next(r.json() for r in replies if r.is_success)
+    assert [e["event"] for e in winner["timeline"]] == ["PLACED", "PAYMENT_SUCCEEDED", "ACCEPTED"]
+    other = create(api, customer, shop).json()
+    assert api.post("/api/payments/webhook", **sign(other)).is_success
+    assert status(api, shop, other, "ACCEPTED").status_code == 429
+    view = api.get("/api/orders/" + other["id"], headers=headers(customer)).json()
+    assert view["status"] == "PLACED" and len(view["timeline"]) == 2
+
+
+def test_accept_waiting_for_payment_sees_committed_receipt(api, monkeypatch):
+    customer, shop, _, _ = setup(api)
+    order = create(api, customer, shop).json()
+    signed = sign(order)
+    payment = orders.verify(signed["content"], signed["headers"]["X-Signature"])
+    checked = Event()
+    accept = orders.accept_paid
+
+    def observe(*args):
+        result = accept(*args)
+        assert result is None
+        checked.set()
+        return result
+
+    monkeypatch.setattr(orders, "accept_paid", observe)
+    with ThreadPoolExecutor(1) as pool:
+        with db() as pending:
+            # Hold the real receipt and event uncommitted during the first snapshot.
+            with monkeypatch.context() as patch:
+                patch.setattr(orders, "standalone", lambda sql, *args: one(pending, sql, *args))
+                orders.pay(payment)
+            response = pool.submit(status, api, shop, order, "ACCEPTED")
+            assert checked.wait(5)
+        accepted = response.result(timeout=5)
+    assert accepted.status_code == 200
+    assert [e["event"] for e in accepted.json()["timeline"]] == [
+        "PLACED",
+        "PAYMENT_SUCCEEDED",
+        "ACCEPTED",
+    ]
 
 
 def test_checkout_quota_rejects_before_inserting_order(api, monkeypatch):
@@ -251,3 +318,90 @@ def test_repair_fills_only_remaining_room_from_parked_jobs(api, monkeypatch):
     assert len(published) == 2 and set(published) == {lost, first}
     with db() as c:
         assert one(c, "SELECT 1 FROM dispatch_jobs WHERE order_id=%s AND NOT isfinite(due)", second)
+
+
+def park(c, *ids):
+    c.execute(
+        "UPDATE dispatch_jobs SET waiting=true,misses=13,due='infinity' WHERE order_id=ANY(%s)",
+        (list(ids),),
+    )
+
+
+def test_remote_ping_repairs_lost_callback_but_leaves_parked_pickups(api, monkeypatch):
+    u, shop, (r,), _ = setup(api, n=1)
+    first, second, lost = [UUID(ready(api, u, shop)["id"]) for _ in range(3)]
+    with db() as c:
+        park(c, first, second)
+        c.execute("UPDATE dispatch_jobs SET due=now()-interval '6 seconds' WHERE order_id=%s", (lost,))
+    published = []
+    monkeypatch.setattr(dispatch, "publish", published.append)
+    remote = dict(lat=19.076, lng=72.878)
+    ping(api, r, remote)
+    ping(api, r, remote)
+    assert published == [lost]
+    with db() as c:
+        assert (
+            one(
+                c,
+                """SELECT count(*) n FROM dispatch_jobs WHERE order_id=ANY(%s)
+                       AND NOT isfinite(due) AND misses=13""",
+                [first, second],
+            )["n"]
+            == 2
+        )
+    ping(api, r)
+    assert set(published[1:]) == {first, second}
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_released_slot_uses_latest_rider_fix_and_skips_distant_older_jobs(api, monkeypatch, stale):
+    u, shop, (r,), _ = setup(api, n=1, capacity=1)
+    ping(api, r)
+    active = ready(api, u, shop)
+    assert dispatch.process(UUID(active["id"]))
+    assert take(api, r, offers(api, r)[0]).is_success
+    assert status(api, r, active, "PICKED_UP").is_success
+    old, local = [UUID(ready(api, u, shop)["id"]) for _ in range(2)]
+    remote = dict(lat=19.076, lng=72.878)
+    with db() as c:
+        park(c, old, local)
+        c.execute(
+            "UPDATE orders SET pickup_lat=%s,pickup_lng=%s WHERE id=%s",
+            (remote["lat"], remote["lng"], local),
+        )
+    published = []
+    monkeypatch.setattr(dispatch, "publish", published.append)
+    ping(api, r, remote)
+    assert not published
+    if stale:
+        with db() as c:
+            c.execute(
+                "UPDATE locations SET seen=now()-interval '61 seconds' WHERE rider_id=%s", (r["id"],)
+            )
+    assert status(api, r, active, "DELIVERED").is_success
+    assert published == ([] if stale else [local])
+    if stale:
+        ping(api, r, remote)
+        assert published == [local]
+
+
+def test_wake_respects_configured_surge_and_exact_circle(api, monkeypatch):
+    u, shop, (r,), _ = setup(api, n=1)
+    first, second = [UUID(ready(api, u, shop)["id"]) for _ in range(2)]
+    with db() as c:
+        park(c, first, second)
+    published = []
+    with monkeypatch.context() as patch:
+        patch.setattr(dispatch, "publish", published.append)
+        patch.setattr(pressure, "SURGE_ENABLED", False)
+        outer = near | {"lat": near["lat"] + (RADIUS + SURGE_RADIUS) / 222640}
+        ping(api, r, outer)
+        assert not published
+        patch.setattr(pressure, "SURGE_ENABLED", True)
+        delta = SURGE_RADIUS * 0.8 / 111320
+        ping(api, r, dict(lat=near["lat"] + delta, lng=near["lng"] + delta))
+        assert not published
+        ping(api, r, outer)
+        assert set(published) == {first, second}
+    assert dispatch.process(first)
+    assert offers(api, r)[0]["order_id"] == str(first)

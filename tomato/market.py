@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, model_validator
 
 from .core import auth, db, one, require
-from .geo import dest, distance, pickup
+from .geo import dest, distance, pickup, require_pickup
 from .limits import limit
 from .models import Body
 
@@ -45,6 +45,7 @@ def check_cart(c, u, body, key):
     if one(c, "SELECT id FROM orders WHERE customer_id=%s AND idempotency_key=%s", u.id, key):
         return  # insert_order will compare the original request fingerprint.
     require(shop["is_open"], 409, "CLOSED", "Kitchen is closed. Refresh the menu.")
+    require_pickup(shop["lat"], shop["lng"])
     require(body.delivery and body.items, 422, "EMPTY_CART", "Choose dishes and a drop-off.")
     prices = {dish["name"]: dish["price"] for dish in shop["menu"]}
     for item in body.items:

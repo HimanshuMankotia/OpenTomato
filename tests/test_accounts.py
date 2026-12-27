@@ -61,24 +61,29 @@ def test_signin_roles_and_evaluator(monkeypatch):
             == 401
         )
         shop = enter("restaurant")
+        buyer = enter("customer")
+        auth = {"Authorization": "Bearer " + buyer["token"]}
+        checkout = auth | {"Idempotency-Key": str(uuid4())}
+        body = {"restaurant_id": shop["id"], "delivery": near, "total": 50}
+        missing = client.post("/api/orders", json=body, headers=checkout)
+        assert missing.status_code == 409 and missing.json()["error"]["code"] == "PICKUP_NOT_SET"
+        assert missing.json()["error"]["request_id"] == missing.headers["X-Request-ID"]
         assert client.post(
             "/api/account/pickup", json=near, headers={"Authorization": "Bearer " + shop["token"]}
         ).is_success
-        buyer = enter("customer")
-        auth = {"Authorization": "Bearer " + buyer["token"]}
+        missing = client.post(
+            "/api/orders", json={"restaurant_id": shop["id"], "total": 50}, headers=checkout
+        )
+        assert missing.status_code == 422 and missing.json()["error"]["code"] == "DELIVERY_REQUIRED"
         assert client.post("/api/account/pickup", json=near, headers=auth).status_code == 403
         assert client.get("/api/eval/comparison", headers=auth).status_code == 403
         assert (
             client.get("/api/account/restaurants", headers=auth).json()["restaurants"][0]["id"]
             == shop["id"]
         )
-        auth = {"Authorization": "Bearer " + buyer["token"]}
-        new = client.post(
-            "/api/orders",
-            json={"restaurant_id": shop["id"], "delivery": near, "total": 50},
-            headers=auth | {"Idempotency-Key": str(uuid4())},
-        )
+        new = client.post("/api/orders", json=body, headers=checkout)
         assert new.status_code == 201
+        assert client.post("/api/orders", json=body, headers=checkout).json() == new.json()
         assert (
             client.post(
                 "/api/orders/" + new.json()["id"] + "/status", json={"status": "ACCEPTED"}, headers=auth

@@ -131,7 +131,12 @@ def create(
 
 @app.post("/api/orders/{id}/status", tags=["Orders"], response_model=OrderView)
 def change(id: UUID, body: Update, u=Depends(auth)):
-    limit("status", u.id)
+    if body.status == "ACCEPTED" and u.role == "restaurant":
+        accepted = orders.accept_paid(u, id)
+        if accepted:
+            return tracking.render(accepted)
+    else:
+        limit("status", u.id)
     with db() as c:
         updated = orders.transition(c, u, id, body.status)
         if updated is not None:

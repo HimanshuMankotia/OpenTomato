@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from . import dispatch
 from .core import Error, one, require, standalone, token
+from .geo import require_pickup
 from .limits import BUDGET_SQL, budget_args, check_budget
 from .models import Payment
 
@@ -65,22 +66,30 @@ def insert_order(u, b, key, query):
         "WITH budget AS ("
         + BUDGET_SQL
         + """), shop AS MATERIALIZED (
-            SELECT id,lat,lng FROM actors WHERE id=%s AND role='restaurant' AND fleet=%s
+            SELECT s.id,s.lat,s.lng,customer.id AS customer_id,
+                   coalesce(%s,customer.lat) AS dest_lat,coalesce(%s,customer.lng) AS dest_lng
+            FROM actors s CROSS JOIN actors customer
+            WHERE customer.id=%s AND s.id=%s AND s.role='restaurant' AND s.fleet=%s
               AND %s AND EXISTS (SELECT 1 FROM budget WHERE retry_after=0)
         ), created AS (
             INSERT INTO orders(fleet,customer_id,restaurant_id,idempotency_key,fingerprint,
                 total,items,pickup_lat,pickup_lng,lat,lng,prep_minutes)
-            SELECT %s,customer.id,shop.id,%s,%s,%s,%s,shop.lat,shop.lng,
-                coalesce(%s,customer.lat),coalesce(%s,customer.lng),%s
-            FROM shop CROSS JOIN actors customer WHERE customer.id=%s
+            SELECT %s,customer_id,id,%s,%s,%s,%s,lat,lng,dest_lat,dest_lng,%s
+            FROM shop WHERE lat IS NOT NULL AND lng IS NOT NULL
+              AND dest_lat IS NOT NULL AND dest_lng IS NOT NULL
             ON CONFLICT(customer_id,idempotency_key) DO NOTHING RETURNING *
         ), logged AS (
             INSERT INTO events(order_id,event) SELECT id,'PLACED' FROM created RETURNING id,event,at
         )
         SELECT o.*,budget.retry_after,shop.id IS NOT NULL AS found,
+            shop.lat AS shop_lat,shop.lng AS shop_lng,
+            shop.dest_lat IS NOT NULL AND shop.dest_lng IS NOT NULL AS has_delivery,
             false AS surge,jsonb_build_array(to_jsonb(e)) AS timeline
         FROM budget LEFT JOIN shop ON true LEFT JOIN created o ON true LEFT JOIN logged e ON true""",
         *budget_args("order", u.id),
+        b.delivery.lat if b.delivery else None,
+        b.delivery.lng if b.delivery else None,
+        u.id,
         b.restaurant_id,
         u.fleet,
         u.role == "customer" and correct_customer,
@@ -89,10 +98,7 @@ def insert_order(u, b, key, query):
         fingerprint,
         b.total,
         Jsonb(payload["items"]),
-        b.delivery.lat if b.delivery else None,
-        b.delivery.lng if b.delivery else None,
         b.prep_minutes,
-        u.id,
     )
     check_budget(row)
     u.check("customer")
@@ -103,6 +109,11 @@ def insert_order(u, b, key, query):
     orig = query(
         "SELECT id,fingerprint FROM orders WHERE customer_id=%s AND idempotency_key=%s", u.id, key
     )
+    # A replay uses the original immutable pins even if the actor profile changed.
+    if not orig:
+        require_pickup(row["shop_lat"], row["shop_lng"])
+        require(row["has_delivery"], 422, "DELIVERY_REQUIRED", "Choose a delivery location.")
+        raise Error(503, "UNAVAILABLE", "Retry checkout with the same key.")
     require(
         orig["fingerprint"] == fingerprint,
         409,
@@ -162,19 +173,43 @@ def transition(c, u, oid, status):
     )
 
 
-KITCHEN_SQL = """WITH changed AS (
-            UPDATE orders SET status=%s,updated_at=clock_timestamp() WHERE id=%s RETURNING *
-        ), logged AS (
+KITCHEN_EVENTS = """, logged AS (
             INSERT INTO events(order_id,event) SELECT id,status FROM changed RETURNING id,event,at
-        ), queued AS (
+        )"""
+KITCHEN_VIEW = """o.*,false AS surge,false AS pending,
+            (SELECT jsonb_agg(to_jsonb(history) ORDER BY history.id)
+             FROM (SELECT id,event,at FROM events WHERE order_id=o.id
+                   UNION ALL SELECT id,event,at FROM logged) history) AS timeline"""
+KITCHEN_SQL = f"""WITH changed AS (
+            UPDATE orders SET status=%s,updated_at=clock_timestamp() WHERE id=%s RETURNING *
+        ){KITCHEN_EVENTS}, queued AS (
             INSERT INTO dispatch_jobs(order_id,fleet,due)
             SELECT id,fleet,%s::timestamptz FROM changed WHERE status='READY'
         )
-        SELECT o.*,false AS surge,false AS pending,
-            (SELECT jsonb_agg(to_jsonb(history) ORDER BY history.id)
-             FROM (SELECT id,event,at FROM events WHERE order_id=o.id
-                   UNION ALL SELECT id,event,at FROM logged) history) AS timeline
-        FROM changed o"""
+        SELECT {KITCHEN_VIEW} FROM changed o"""
+
+
+def accept_paid(u, oid):
+    """Spend one status token and accept an already visible paid order atomically."""
+    u.check("restaurant")
+    # UPDATE rechecks the predicates after concurrent cancellation or acceptance.
+    # An uncommitted payment isn't visible to this snapshot. In that case the
+    # normal locked transition waits and reads the timeline in a fresh statement.
+    row = standalone(
+        f"""WITH budget AS ({BUDGET_SQL}), changed AS (
+            UPDATE orders SET status='ACCEPTED',updated_at=clock_timestamp()
+            WHERE id=%s AND restaurant_id=%s AND fleet=%s AND status='PLACED' AND paid
+              AND (SELECT retry_after FROM budget)=0
+            RETURNING *
+        ){KITCHEN_EVENTS}
+        SELECT budget.retry_after,{KITCHEN_VIEW} FROM budget LEFT JOIN changed o ON true""",
+        *budget_args("status", u.id),
+        oid,
+        u.id,
+        u.fleet,
+    )
+    check_budget(row)
+    return row if row["id"] is not None else None
 
 
 def kitchen_change(c, oid, status, due):

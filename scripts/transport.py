@@ -2,13 +2,23 @@
 
 import asyncio
 import math
+import re
 import time
-from collections import Counter, deque
+from collections import Counter, defaultdict, deque
 
 import aiohttp
 
 CONNECTIONS = 36
 TIMEOUT = aiohttp.ClientTimeout(total=30, sock_read=8)
+
+
+def app_duration(headers):
+    """Only trust a finite numeric app duration. A proxy may omit the metric."""
+    for value in headers.getall("Server-Timing", []):
+        match = re.search(r"(?:^|,)\s*app\s*;\s*dur=([0-9]+(?:\.[0-9]+)?)\s*(?:[,;]|$)", value)
+        if match and math.isfinite(ms := float(match[1])):
+            return ms
+    return None
 
 
 def percentile(values, fraction):
@@ -51,11 +61,12 @@ class Pacer:
 class Transport:
     """Bound concurrent requests. Reserve a small, independent pool for a single delayed duplicate."""
 
-    def __init__(self, url, size=CONNECTIONS, *, hedge=True):
+    def __init__(self, url, size=CONNECTIONS, *, hedge=True, fresh=False):
         if size < 1:
             raise ValueError("Pool size must be positive")
         self.base = url.rstrip("/") + "/api/"
         self.size = size
+        self.fresh = fresh
         self.spares = size // 4 if hedge else 0
         self.capacity = asyncio.BoundedSemaphore(size - self.spares)
         self.tail = deque(maxlen=128)
@@ -68,6 +79,7 @@ class Transport:
         self.wait = []
         self.connect = []
         self.response = []
+        self.timing = defaultdict(list)
         self.errors = deque(maxlen=80)
 
     async def _open(self, session, ctx, params):
@@ -101,7 +113,8 @@ class Transport:
                 cookie_jar=aiohttp.DummyCookieJar(),
             )
 
-        self.client = session(aiohttp.TCPConnector(limit=self.size - self.spares, keepalive_timeout=8))
+        options = {"force_close": True} if self.fresh else {"keepalive_timeout": 8}
+        self.client = session(aiohttp.TCPConnector(limit=self.size - self.spares, **options))
         if self.spares:
             self.recovery = session(aiohttp.TCPConnector(limit=self.spares, force_close=True))
         return self
@@ -115,14 +128,14 @@ class Transport:
         # Let ordinary requests finish first. Measure network time after admission.
         return min(3.0, max(1.0, 4 * percentile(self.tail, 0.95)))
 
-    async def request(self, method, path, operation, *, replayable=False, **kwargs):
+    async def request(self, method, path, operation, *, replayable=False, samples=None, **kwargs):
         before = time.monotonic()
         async with self.capacity:
             now = time.monotonic()
             self.wait.append(now - before)
 
             async def fetch(client):
-                return await self._send(client, method, path, operation, before, now, kwargs)
+                return await self._send(client, method, path, operation, before, now, kwargs, samples)
 
             if not replayable or not self.spares:
                 return await fetch(self.client)
@@ -156,12 +169,26 @@ class Transport:
                         task.cancel()
                 await asyncio.gather(*pending, return_exceptions=True)
 
-    async def _send(self, client, method, path, operation, before, now, kwargs):
+    async def _send(self, client, method, path, operation, before, now, kwargs, samples):
         record = {"kind": "connecting", "operation": operation}
         try:
             async with client.request(method, path, trace_request_ctx=record, **kwargs) as res:
                 content = await res.read()
-                self.response.append(time.monotonic() - record["sent"])
+                elapsed = time.monotonic() - record["sent"]
+                self.response.append(elapsed)
+                app_ms = app_duration(res.headers)
+                if app_ms is not None:
+                    self.timing[operation].append((app_ms, elapsed * 1000 - app_ms))
+                if samples is not None:
+                    samples.append(
+                        dict(
+                            operation=operation,
+                            connection=record["kind"],
+                            status=res.status,
+                            app_ms=app_ms,
+                            response_ms=round(elapsed * 1000, 1),
+                        )
+                    )
                 if client is self.client:
                     self.tail.append(time.monotonic() - now)
                 return res.status, res.headers.get("Retry-After"), content
@@ -182,6 +209,15 @@ class Transport:
 
     def report(self):
         return dict(
+            force_fresh=self.fresh,
+            timing_by_operation={
+                op: dict(
+                    samples=len(pairs),
+                    app_p95_ms=round(percentile([a for a, _ in pairs], 0.95), 1),
+                    outside_app_p95_ms=round(percentile([b for _, b in pairs], 0.95), 1),
+                )
+                for op, pairs in self.timing.items()
+            },
             request_sends=dict(self.connections),
             pool_wait_p95_ms=round(1000 * percentile(self.wait, 0.95)),
             connect_p95_ms=round(1000 * percentile(self.connect, 0.95)),

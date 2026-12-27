@@ -48,21 +48,24 @@ def local_intent(question):
 
 
 MULTILINGUAL = {
-    "get_order_status": "status stage kitchen payment cooking ready progress paid accepted picked collected "
+    "get_order_status": "status stage kitchen restaurant payment cooking ready progress paid accepted picked collected "
+    "current update taken packed preparing confirmed "
     "haalaat abhi bana ban gaya hua taiyar mila accept rasoi khana order "
     "ऑर्डर स्थिति खाना बना तैयार भुगतान स्वीकार रसोई उठा मिला अभी",
     "get_rider_location": "where located locate nearby rider courier position map gps whereabouts driver "
+    "distance far close coordinates cyclist "
     "rider driver partner banda bhaiya kahan kaha kidhar location paas dur door naksha"
     " राइडर सवार कूरियर कहाँ कहां किधर नज़दीक नक्शे नक्शा जगह लोकेशन पास दूर चालक",
-    "get_current_eta": "arrival eta estimated time minutes arrive soon reach expect until left remaining when will "
-    "kab tak kitna waqt samay bacha lagega pahunchega aayega aega minute "
-    "कब तक कितना समय मिनट बजे आएगा पहुंचेगा पहुँचेगा लगेगा बाकी पहुँचने",
+    "get_current_eta": "arrival eta estimated time minutes arrive arrives soon reach expect until left remaining when will "
+    "kab kitna kitni kitne waqt samay bacha lagega lagenge pahunchega aayega aega minute "
+    "कब कितना कितनी कितने समय मिनट बजे आएगा पहुंचेगा पहुँचेगा लगेगा लगेगी बाकी पहुँचने",
     "classify_delivery_delay": "late delay delayed reason taking long behind wrong holding stuck overdue why "
-    "kyun kyu kyon wajah deri der atka dikkat ruka abhi nahi late "
+    "keeping hold holdup slow "
+    "kyun kyu kyon wajah deri der atka dikkat ruka late "
     "क्यों देर देरी रुका अटका वजह कारण दिक्कत विलंब इंतजार समस्या",
-    "get_order_timeline": "timeline history events steps happened previous past changes sequence earlier timestamps "
-    "pehle history timeline updates kram pichle kab kya hua tha "
-    "इतिहास पहले घटनाएं घटनाएँ क्रम चरण बदलाव पिछली कब हुआ था समयरेखा",
+    "get_order_timeline": "timeline history events steps happened previous past changes change sequence earlier timestamps "
+    "pehle history timeline updates kram pichle tha "
+    "इतिहास पहले घटनाएं घटनाएँ क्रम चरण बदलाव पिछली था समयरेखा",
 }
 
 
@@ -72,16 +75,39 @@ def _tokens(text):
 
 _terms = {name: Counter(_tokens(phrase)) for name, phrase in MULTILINGUAL.items()}
 _vocab = set().union(*_terms.values())
+_delay = set(_tokens("why delay delayed late overdue kyu kyun kyon deri wajah क्यों वजह कारण देरी"))
+_past = set(_tokens("did was were tha thi thein था थी थे"))
+_history = set(_tokens("history timeline इतिहास समयरेखा"))
 
 
 def multilingual_intent(question):
-    words = [word for word in _tokens(question) if word in _vocab]
+    tokens = _tokens(question)
+    terms = set(tokens)
+    # A bag of words misses tense and the difference between asking how
+    # long something will take and asking why it is late. Resolve explicit
+    # intent cues before scoring the remaining ambiguous requests.
+    if terms & _delay:
+        return "classify_delivery_delay"
+    when = terms & {"when", "kab", "कब"}
+    if terms & _past and (when or terms & {"time", "waqt", "samay", "समय", "बजे"}):
+        return "get_order_timeline"
+    # Hindi reduplication asks for a list of what happened.
+    enumerate_events = terms & {"hua", "हुआ"} and any(
+        a == b and a in {"kya", "क्या"} for a, b in zip(tokens, tokens[1:])
+    )
+    if terms & _history or enumerate_events:
+        return "get_order_timeline"
+    if when or (terms & {"kitni", "kitna", "कितनी", "कितना"} and terms & {"der", "देर"}):
+        return "get_current_eta"
+    words = [word for word in tokens if word in _vocab]
     # "My order" identifies the subject across all five intents. Let more
     # specific evidence take precedence over generic order tracking.
     generic = {"order", "खाना", "ऑर्डर", "khana"}
     where = {"where", "kahan", "kaha", "kidhar", "कहाँ", "कहां", "किधर"}
     if generic.intersection(words):
-        words = [w for w in words if w not in generic and w not in where]
+        # “कहाँ तक” asks how far someone has travelled.
+        ignore = generic if terms & {"tak", "तक"} else generic | where
+        words = [w for w in words if w not in ignore]
         if not words:
             return "get_order_status"
 

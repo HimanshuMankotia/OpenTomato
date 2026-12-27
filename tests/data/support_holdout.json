@@ -1,0 +1,27 @@
+{
+  "get_order_status": {
+    "en": ["Has the kitchen started on my lunch yet?", "Did someone collect the parcel?", "Is my card payment confirmed?"],
+    "hi": ["क्या रेस्टोरेंट ने ऑर्डर ले लिया है?", "क्या डिलीवरी वाला खाना उठा चुका है?", "भुगतान सफल हुआ या नहीं?"],
+    "hinglish": ["Mera lunch ready hai kya?", "Order ka abhi ka update chahiye", "Restaurant ne payment receive kar li?"]
+  },
+  "get_rider_location": {
+    "en": ["Which way is the driver now?", "How far away is the courier from my building?", "Could you mark the rider on a map?"],
+    "hi": ["डिलीवरी वाला अभी किस जगह है?", "क्या चालक मेरे घर के पास है?", "नक्शे पर राइडर को दिखाओ"],
+    "hinglish": ["Delivery bhaiya ghar se kitna door hain?", "Mujhe driver ka GPS point dikhao", "Courier kidhar hai iss time?"]
+  },
+  "get_current_eta": {
+    "en": ["How much longer before the driver arrives?", "What time should I meet my courier downstairs?", "Will the food get here by noon?"],
+    "hi": ["खाना घर आने में कितनी देर लगेगी?", "राइडर मेरे दरवाजे पर कब आएगा?", "ऑर्डर मिलने में कितने मिनट बाकी हैं?"],
+    "hinglish": ["Delivery partner kab aayega ghar pe?", "Dinner aane mein aur kitne minute lagenge?", "Abhi aur kitna wait karna hai?"]
+  },
+  "classify_delivery_delay": {
+    "en": ["The rider hasn't moved for ages, why?", "What's causing the kitchen holdup?", "The ETA has already passed, what went wrong?"],
+    "hi": ["मेरा ऑर्डर इतनी देर से क्यों रुका है?", "समय निकल गया फिर भी खाना नहीं आया, वजह बताओ", "डिलीवरी में क्या समस्या हुई?"],
+    "hinglish": ["Rider ek hi jagah kyun atka hai?", "Khana late hone ka reason batao", "Delivery time nikal gaya phir bhi nahi aaya, kyu?"]
+  },
+  "get_order_timeline": {
+    "en": ["What time was my lunch collected?", "Show all changes since I paid", "List the kitchen and driver events in sequence"],
+    "hi": ["मेरा ऑर्डर किस समय स्वीकार हुआ था?", "अब तक के सभी चरण दिखाइए", "पहले भुगतान हुआ था या खाना तैयार हुआ था?"],
+    "hinglish": ["Mera order kab ready hua tha?", "Pickup ka exact time kya tha?", "Start se ab tak ki history bhejo"]
+  }
+}

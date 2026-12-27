@@ -1,5 +1,16 @@
 from math import asin, cos, radians, sin, sqrt
 
+from .core import require
+
+
+def require_pickup(lat, lng):
+    require(
+        lat is not None and lng is not None,
+        409,
+        "PICKUP_NOT_SET",
+        "The restaurant must save a pickup location before checkout.",
+    )
+
 
 def distance(a, b):
     y1, y2 = radians(a["lat"]), radians(b["lat"])

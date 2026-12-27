@@ -12,16 +12,23 @@ from uuid import uuid4
 import httpx
 
 BANK = Path(__file__).resolve().parents[1] / "tests/data/support_100.json"
+HOLDOUT = BANK.with_name("support_holdout.json")
 
 
-def check(client, near):
+def cases_for(bank):
     cases = [
         (intent, language, question)
-        for intent, languages in json.loads(BANK.read_text(encoding="utf-8")).items()
+        for intent, languages in json.loads(bank.read_text(encoding="utf-8")).items()
         for language, questions in languages.items()
         for question in questions
     ]
-    assert len(cases) == len({question for _, _, question in cases}) == 100
+    assert len(cases) == len({question.casefold() for _, _, question in cases})
+    return cases
+
+
+def check(client, near, bank=BANK):
+    cases = cases_for(bank)
+    assert len(cases) == (45 if bank == HOLDOUT else 100)
     correct = Counter()
     durations = []
 
@@ -65,13 +72,22 @@ def main():
     parser.add_argument("--url", required=True)
     parser.add_argument("--lat", type=float, required=True)
     parser.add_argument("--lng", type=float, required=True)
+    parser.add_argument("--holdout", action="store_true", help="Use the separate 45-question set")
     args = parser.parse_args()
     with httpx.Client(
         base_url=args.url, timeout=10, limits=httpx.Limits(max_keepalive_connections=0)
     ) as client:
-        result = check(client, {"lat": args.lat, "lng": args.lng})
+        result = check(client, {"lat": args.lat, "lng": args.lng}, HOLDOUT if args.holdout else BANK)
     print(json.dumps(result, indent=2))
-    assert result["correct"] == {"en": 31, "hi": 26, "hinglish": 24}
+    verify_scores(result)
+
+
+def verify_scores(result):
+    if result["questions"] == 100:
+        assert result["correct"] == {"en": 40, "hi": 30, "hinglish": 30}
+    else:
+        assert result["questions"] == 45
+        assert all(result["correct"][lang] >= 14 for lang in ("en", "hi", "hinglish"))
 
 
 if __name__ == "__main__":

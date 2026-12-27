@@ -4,6 +4,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
+from . import pressure
 from .core import HOSTED, RADIUS, SURGE_RADIUS, db, one, require, standalone
 from .limits import BUDGET_SQL, budget_args, check_budget
 from .pressure import measure, nearby, nearest_eligible
@@ -45,27 +46,41 @@ def poll(uid):
     return row["offers"] or []
 
 
-def wake_waiters(c, fleet, count=2):
+def wake_radius():
+    # Pressure can change while a job is parked. The worker recomputes
+    # actual eligibility, including the current surge threshold.
+    return max(RADIUS, SURGE_RADIUS) if pressure.SURGE_ENABLED else RADIUS
+
+
+def wake_waiters(c, fleet, count=2, *, rider_id=None):
     # Repair lost callbacks first. A grace period leaves normal deliveries alone.
     # Only searches without a pending offer can move ahead of their deadline.
-    # Probe two ordered indexes. Only lock as many parked searches as the
-    # overdue queue leaves room for. Neither branch sorts the whole backlog.
+    # Explicit fleet repairs may omit the rider. Capacity signals always use
+    # the fresh fix, including the one just written by the GPS transaction.
     rows = c.execute(
-        """WITH overdue AS MATERIALIZED (
+        """WITH origin AS MATERIALIZED (
+            SELECT ll_to_earth(lat,lng) AS point FROM locations
+            WHERE rider_id=%(rider)s AND seen>statement_timestamp()-interval '60 seconds'
+        ), overdue AS MATERIALIZED (
             SELECT order_id FROM dispatch_jobs WHERE fleet=%(fleet)s
               AND due<=statement_timestamp()-interval '5 seconds'
             ORDER BY due, created_at LIMIT %(count)s FOR UPDATE SKIP LOCKED
         ), parked AS (
-            SELECT order_id FROM dispatch_jobs WHERE fleet=%(fleet)s AND waiting
-              AND due>statement_timestamp()+interval '1 second'
-            ORDER BY created_at LIMIT (%(count)s-(SELECT count(*) FROM overdue))
-            FOR UPDATE SKIP LOCKED
+            SELECT j.order_id FROM dispatch_jobs j JOIN orders o ON o.id=j.order_id
+            WHERE j.fleet=%(fleet)s AND j.waiting AND o.status='READY' AND o.rider_id IS NULL
+              AND j.due>statement_timestamp()+interval '1 second'
+              AND (%(rider)s::uuid IS NULL OR (
+                ll_to_earth(o.pickup_lat,o.pickup_lng)<@earth_box((SELECT point FROM origin),%(radius)s)
+                AND earth_distance(ll_to_earth(o.pickup_lat,o.pickup_lng),
+                                   (SELECT point FROM origin))<=%(radius)s))
+            ORDER BY j.created_at LIMIT (%(count)s-(SELECT count(*) FROM overdue))
+            FOR UPDATE OF j SKIP LOCKED
         ), selected AS (
             SELECT order_id FROM overdue UNION ALL SELECT order_id FROM parked
         )
         UPDATE dispatch_jobs j SET due=clock_timestamp(), misses=0 FROM selected
         WHERE j.order_id=selected.order_id RETURNING j.order_id""",
-        dict(fleet=fleet, count=count),
+        dict(fleet=fleet, count=count, rider=rider_id, radius=wake_radius()),
     ).fetchall()
     for row in rows:
         # A repair is an immediate nudge to check for due work. A backed-up
@@ -82,7 +97,7 @@ def release(c, o):
         o["id"],
     )
     if freed:
-        wake_waiters(c, o["fleet"], 1)
+        wake_waiters(c, o["fleet"], 1, rider_id=freed["rider_id"])
 
 
 def evaluate_live(c, first, second, rider):
@@ -122,6 +137,17 @@ def accept(c, uid, offer_id):
     f = one(c, "SELECT * FROM offers WHERE id=%s FOR UPDATE", offer_id)
     if f["state"] == "ACCEPTED" and o["rider_id"] == uid:
         return oid
+    # Delivery closes a winning offer and releases its slot. Cancellation can
+    # also close an offer, so only replay a completed, recorded assignment.
+    if f["state"] == "CLOSED" and o["status"] == "DELIVERED" and o["rider_id"] == uid:
+        if one(
+            c,
+            "SELECT 1 FROM assignments WHERE order_id=%s AND offer_id=%s AND rider_id=%s",
+            oid,
+            offer_id,
+            uid,
+        ):
+            return oid
     require(
         f["state"] == "PENDING" and o["status"] == "READY" and not o["rider_id"],
         409,

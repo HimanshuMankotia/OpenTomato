@@ -277,7 +277,8 @@ def test_released_partner_disappears_from_offer_and_order(api):
     ping(api, r)
     first = ready(api, u, s)
     assert process(UUID(first["id"]))
-    assert take(api, r, offers(api, r)[0]).status_code == 200
+    original = offers(api, r)[0]
+    assert take(api, r, original).status_code == 200
     second = ready(api, u, s)
     assert process(UUID(second["id"]))
 
@@ -289,6 +290,7 @@ def test_released_partner_disappears_from_offer_and_order(api):
     assert pending()["batch_with"] == first["id"]
     admin = {"token": token(uuid4(), "admin", uuid4())}
     assert status(api, admin, first, "CANCELLED").status_code == 200
+    assert take(api, r, original).status_code == 409
     offer = pending()
     assert offer["batch_with"] is None
     confirmed = take(api, r, offer).json()
@@ -383,7 +385,7 @@ def test_support_authorizes_before_routing_and_ignores_gateway_facts(api, monkey
 
 
 def test_multilingual_support_answers_all_100_questions_locally(api, monkeypatch):
-    from scripts.check_support import check
+    from scripts.check_support import BANK, HOLDOUT, cases_for, check, verify_scores
     from tomato import support
 
     def unexpected(*args, **kwargs):
@@ -391,9 +393,12 @@ def test_multilingual_support_answers_all_100_questions_locally(api, monkeypatch
 
     monkeypatch.setenv("AI_MODEL", "local")
     monkeypatch.setattr(support.httpx, "post", unexpected)
-    result = check(api, near)
-    assert result["correct"] == {"en": 31, "hi": 26, "hinglish": 24}
-    print("Local support benchmark", result)
+    original = {q.casefold() for _, _, q in cases_for(BANK)}
+    assert original.isdisjoint(q.casefold() for _, _, q in cases_for(HOLDOUT))
+    for bank in (BANK, HOLDOUT):
+        result = check(api, near, bank)
+        print("Local support benchmark", result)
+        verify_scores(result)
 
 
 def test_parallel_timeout_late_accept_and_delivery(api):
@@ -431,7 +436,13 @@ def test_parallel_timeout_late_accept_and_delivery(api):
         json={"order_id": str(oid), "question": "Why is my order late?"},
     ).json()
     assert reply["delay_reason"] == "RIDER_OFFLINE" and reply["eta_seconds"] is None
-    assert status(api, b, o, "DELIVERED").status_code == 200
+    delivered = status(api, b, o, "DELIVERED")
+    assert delivered.status_code == 200
+    replay = take(api, b, g)
+    assert replay.status_code == 200 and replay.json() == delivered.json()
+    assert replay.json()["rider_location"] is None
+    assert take(api, a, g).status_code == 404
+    assert take(api, a, f).status_code == 409
     assert "DELIVERED" in api.get("/api/orders/" + str(oid) + "/track", headers=headers(u)).text
     assert status(api, b, o, "CANCELLED").status_code == 409
 
