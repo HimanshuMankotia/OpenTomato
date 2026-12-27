@@ -2,6 +2,10 @@
 
 [app.js](../../public/app.js) · [app.py](../../app.py) · [tracking.py](../../tomato/tracking.py) · [overview.cjs](../../tests/browser/overview.cjs) · [pairing.cjs](../../tests/browser/pairing.cjs)
 
+**How does a customer pay the right kitchen at the price they saw?**
+
+The customer chooses one restaurant. [market.js](../../public/market.js) keeps the cart tied to that restaurant. [market.py](../../tomato/market.py) checks the current dish prices and quantities, locks the menu and pickup during checkout, and calculates the amount on the server. A conflicting edit requires the customer to review the cart. [orders.py](../../tomato/orders.py) keeps the purchase snapshot and compares the request fingerprint on a retry. A price change after a successful order cannot change that order's total. The kitchen inbox filters by its authenticated actor and confirmed payment. The rider sees a pickup and a distance-based estimate first. Acceptance enables directions for that delivery.
+
 **How can judges try the admin console without seeing private deliveries?**
 
 [accounts.py](../../tomato/accounts.py) checks the selected role against the account and gives the public login a separate demo role. It can run an isolated evaluation fleet. The private operations API requires admin authority on every request. [login.cjs](../../tests/browser/login.cjs) checks direct API denial and the browser redirect. It also verifies that logout invalidates an existing bearer. The server pays for an indexed session lookup per browser request to enforce revocation before JWT expiry.

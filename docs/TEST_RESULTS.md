@@ -2,6 +2,14 @@
 
 The original measurements below were taken December 21, 2026. Dated follow-ups use the same repository scripts. The organizer's hidden simulator runs separately.
 
+## December 27 marketplace
+
+At `66632c7` the [marketplace browser test](../tests/browser/market.cjs) passed locally and on Vercel. Five separate Chrome contexts used the customer, two restaurants, rider and private admin accounts. The customer saw five kitchens in each of Bengaluru, Mumbai, Delhi and Hyderabad, then 20 in the combined list. A dish search narrowed the map to one pin. The checkout response priced one Ghee podi dosa at ₹145. The paid ticket appeared at the chosen kitchen and the second kitchen's inbox stayed separate.
+
+The rider received an in-app offer and simulated payout, then accepted. Browser checks matched both Google Maps link destinations to the order coordinates before and after pickup. The customer received PICKED UP and DELIVERED through SSE. Operations showed the final delivery event. The test checked page width at 390 px and used browser-controlled GPS. A physical journey and external turn-by-turn guidance remain untested.
+
+Local PostgreSQL 19 passed 104 tests in 47.34 seconds. The [marketplace regression](../tests/test_market.py) covers price tampering, empty carts, distance, closure, old menu revisions, seed replay after edits, idempotent checkout retries and admin-only monitoring. The original private custom-order flow still completed with ETA changing from 433 to 124 seconds. The initial workflow had a YAML indentation error before job startup. The follow-up corrects both JavaScript checks.
+
 ## December 27 browser checks
 
 Tested [32694d4](https://github.com/HimanshuMankotia/OpenTomato/commit/32694d4) on Vercel in fresh Chrome contexts without GitHub or Vercel sign-in. Local PostgreSQL 19 passed 102 tests in 63.46 s including spent refresh token reuse, family revocation and hashed storage.
